@@ -1,6 +1,6 @@
 "use client";
 import type { Goal } from "@/types";
-import { calcNeeds, daysLeft, fmtDate, isDone, paceStatus, progressPct, remaining, savedAmount, todayISO, totalTarget } from "@/lib/calculator";
+import { calcNeeds, daysLeft, fmtDate, hostOf, isDone, paceStatus, progressPct, remaining, savedAmount, todayISO, totalTarget } from "@/lib/calculator";
 import { catOf } from "@/lib/categories";
 import { Rp } from "./Privacy";
 
@@ -53,6 +53,12 @@ export default function GoalCard({ goal, onDeposit, onEdit, onDelete, onRemoveDe
           {pace.status === "behind" && <>⏳ Tertinggal <Rp value={-pace.diff} /> dari rencana.{pace.catchUp > pace.planned && <> Naikkan setoran jadi <Rp value={pace.catchUp} /> per {unit} supaya tetap tepat waktu.</>}</>}
           {pace.status === "overdue" && "⚠️ Sudah lewat tanggal target. Atur ulang tanggalnya lewat tombol edit."}
         </p>
+      )}
+
+      {goal.productUrl && (
+        <a href={goal.productUrl} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1.5 text-sm font-bold underline">
+          🔗 Lihat produk <span className="font-normal text-muted">({hostOf(goal.productUrl)})</span>
+        </a>
       )}
 
       <details className="text-sm">
