@@ -55,10 +55,12 @@ export default function GoalCard({ goal, onDeposit, onEdit, onDelete, onRemoveDe
         </p>
       )}
 
-      {goal.productUrl && (
+      {goal.productUrl ? (
         <a href={goal.productUrl} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1.5 text-sm font-bold underline">
           🔗 Lihat produk <span className="font-normal text-muted">({hostOf(goal.productUrl)})</span>
         </a>
+      ) : (
+        <button type="button" onClick={onEdit} className="inline-flex w-fit text-sm font-semibold text-muted underline">🔗 Tambah link produk</button>
       )}
 
       <details className="text-sm">
