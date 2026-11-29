@@ -3,7 +3,7 @@
 // kelas baru yang meng-implement interface ini lalu ganti baris `export const repository` di bawah.
 import type { AppData, Category, Frequency, Goal } from "@/types";
 import { CATEGORIES } from "./categories";
-import { uid } from "./calculator";
+import { normalizeUrl, uid } from "./calculator";
 
 export interface WishlistRepository {
   load(): Promise<AppData | null>; // null = belum ada data sama sekali
@@ -57,6 +57,7 @@ function normalizeGoal(x: unknown, i: number): Goal {
     frequency: freqs.includes(g.frequency as Frequency) ? (g.frequency as Frequency) : "bulanan",
     deposits: (Array.isArray(g.deposits) ? g.deposits : []).filter((d) => d && typeof d.amount === "number" && typeof d.date === "string"),
     createdAt: typeof g.createdAt === "string" ? g.createdAt : new Date().toISOString(),
+    productUrl: typeof g.productUrl === "string" ? normalizeUrl(g.productUrl) ?? undefined : undefined,
     purchasedAt: typeof g.purchasedAt === "string" ? g.purchasedAt : undefined,
     isSample: g.isSample === true ? true : undefined,
   };
