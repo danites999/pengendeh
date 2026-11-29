@@ -59,18 +59,40 @@ export function estimateDate(need: number, amount: number, freq: Frequency, from
 }
 
 /* ---------- Jadwal sisihkan dana ---------- */
-export interface ScheduleItem { date: string; amount: number; done: boolean }
+export interface ScheduleItem { date: string; amount: number; done: boolean; missed: boolean }
+export interface ScheduleResult {
+  items: ScheduleItem[];
+  remaining: number; // sisa yang masih harus dikumpulkan
+  planned: number; // setoran per periode menurut rencana awal
+  current: number; // setoran per periode sekarang (sudah memperhitungkan semua tabungan yang tercatat)
+  upcoming: number; // jumlah tanggal setoran yang belum lewat dan belum dicentang
+  missed: number; // jumlah tanggal yang terlewat
+}
 
-export function buildSchedule(g: Goal): ScheduleItem[] {
+/**
+ * Jadwal dinamis: sisa target dibagi rata ke tanggal yang belum lewat dan belum dicentang.
+ * Setoran apa pun (dicentang dari kalender maupun dicatat manual) mengurangi sisa, sehingga nominal tanggal berikutnya ikut turun.
+ */
+export function buildSchedule(g: Goal): ScheduleResult {
+  const today = todayISO();
   const need = Math.max(0, totalTarget(g) - g.initialBalance);
   const nd = calcNeeds(need, g.startDate, g.targetDate);
   const n = g.frequency === "harian" ? nd.days : g.frequency === "mingguan" ? nd.weeks : nd.months;
-  const per = Math.ceil(need / n);
-  const paid = new Set(g.deposits.filter((d) => d.scheduleDate).map((d) => d.scheduleDate));
-  return Array.from({ length: n }, (_, i) => {
-    const date = g.frequency === "harian" ? addDays(g.startDate, i) : g.frequency === "mingguan" ? addDays(g.startDate, i * 7) : addMonths(g.startDate, i);
-    return { date, amount: i === n - 1 ? Math.max(0, need - per * (n - 1)) : per, done: paid.has(date) };
+  const planned = Math.ceil(need / n);
+  const paid = new Map<string, number>(g.deposits.filter((d) => d.scheduleDate).map((d): [string, number] => [d.scheduleDate as string, d.amount]));
+  const dates = Array.from({ length: n }, (_, i) =>
+    g.frequency === "harian" ? addDays(g.startDate, i) : g.frequency === "mingguan" ? addDays(g.startDate, i * 7) : addMonths(g.startDate, i));
+
+  const rem = remaining(g);
+  const up = dates.map((d, i) => (!paid.has(d) && d >= today ? i : -1)).filter((i) => i >= 0);
+  const per = up.length ? Math.ceil(rem / up.length) : rem;
+  const amounts = new Map<number, number>(up.map((i, k): [number, number] => [i, k === up.length - 1 ? Math.max(0, rem - per * (up.length - 1)) : per]));
+
+  const items = dates.map((date, i): ScheduleItem => {
+    const done = paid.has(date);
+    return { date, done, missed: !done && date < today, amount: done ? (paid.get(date) as number) : amounts.get(i) ?? per };
   });
+  return { items, remaining: rem, planned, current: per, upcoming: up.length, missed: items.filter((x) => x.missed).length };
 }
 
 /* ---------- Data grafik ---------- */
@@ -138,3 +160,15 @@ export function streakInfo(goals: Goal[]) {
   while (dates.has(cur)) { streak++; cur = addDays(cur, -1); }
   return { streak, doneToday };
 }
+
+/* ---------- Link produk ---------- */
+/** Rapikan link produk. Hanya http/https yang diterima (menolak javascript:, dll). null = tidak valid/kosong. */
+export function normalizeUrl(input: string): string | null {
+  const t = input.trim();
+  if (!t) return null;
+  try {
+    const u = new URL(/^https?:\/\//i.test(t) ? t : "https://" + t);
+    return (u.protocol === "http:" || u.protocol === "https:") && u.hostname.includes(".") ? u.toString() : null;
+  } catch { return null; }
+}
+export const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
