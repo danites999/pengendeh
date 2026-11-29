@@ -21,6 +21,7 @@ export interface Goal {
   deposits: Deposit[];
   createdAt: string;
   isSample?: boolean;
+  productUrl?: string; // link produk (http/https)
   purchasedAt?: string; // YYYY-MM-DD, terisi saat ditandai "sudah dibeli" (masuk Riwayat)
 }
 
