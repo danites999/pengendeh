@@ -1,10 +1,8 @@
 "use client";
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useMemo, useState } from "react";
 import type { Category, CostItem, Frequency, Goal } from "@/types";
 import { CATEGORIES, SUGGESTIONS } from "@/lib/categories";
 import { calcNeeds, estimateDate, fmtDate, normalizeUrl, todayISO, uid } from "@/lib/calculator";
-import { compressImage, removeImages, uploadGoalImage } from "@/lib/imageStorage";
-import GoalImage from "./GoalImage";
 import { Field, Modal, NumInput } from "./ui";
 import { Rp } from "./Privacy";
 
@@ -28,21 +26,6 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
   const [custom, setCustom] = useState<number | null>(null); // nominal setoran yang diketik manual
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [productUrl, setProductUrl] = useState(goal?.productUrl ?? "");
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [dropImage, setDropImage] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const hasPhoto = !!preview || (!!goal?.imagePath && !dropImage);
-
-  function onPickFile(e: ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0]; e.target.value = ""; if (!f) return;
-    if (!f.type.startsWith("image/")) return setErrors((x) => ({ ...x, image: "File harus berupa gambar." }));
-    if (f.size > 15 * 1024 * 1024) return setErrors((x) => ({ ...x, image: "Ukuran foto maksimal 15 MB." }));
-    if (preview) URL.revokeObjectURL(preview);
-    setFile(f); setPreview(URL.createObjectURL(f)); setDropImage(false);
-    setErrors((x) => { const r = { ...x }; delete r.image; return r; });
-  }
-  function removePhoto() { if (preview) URL.revokeObjectURL(preview); setFile(null); setPreview(null); setDropImage(true); }
 
   const total = main + extras.reduce((s, x) => s + x.amount, 0);
   const need = Math.max(0, total - initialBal);
@@ -58,7 +41,7 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
 
   const setExtra = (id: string, patch: Partial<CostItem>) => setExtras((xs) => xs.map((x) => (x.id === id ? { ...x, ...patch } : x)));
 
-  async function submit() {
+  function submit() {
     const e: Record<string, string> = {};
     if (!title.trim()) e.title = "Tulis dulu keinginanmu ya.";
     if (main <= 0) e.main = "Nominal utama harus lebih dari Rp 0.";
@@ -73,22 +56,11 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
     if (productUrl.trim() && !normalizeUrl(productUrl)) e.url = "Link produk tidak valid. Contoh: tokopedia.com/produk-kamu";
     setErrors(e);
     if (Object.keys(e).length) return;
-    const id = goal?.id ?? uid();
-    let imagePath = dropImage ? undefined : goal?.imagePath;
-    setSaving(true);
-    try {
-      if (file) imagePath = await uploadGoalImage(await compressImage(file), id);
-    } catch (err) {
-      setSaving(false);
-      setErrors({ image: err instanceof Error ? err.message : "Gagal mengunggah foto." });
-      return;
-    }
-    if (goal?.imagePath && goal.imagePath !== imagePath) void removeImages([goal.imagePath]); // foto lama diganti/dihapus
     onSave({
-      id, title: title.trim(), category, mainAmount: main, extras: extras.map((x) => ({ ...x, label: x.label.trim() })),
+      id: goal?.id ?? uid(), title: title.trim(), category, mainAmount: main, extras: extras.map((x) => ({ ...x, label: x.label.trim() })),
       startDate: start, targetDate: target, initialBalance: initialBal, frequency: freq,
       deposits: goal?.deposits ?? [], createdAt: goal?.createdAt ?? new Date().toISOString(), purchasedAt: goal?.purchasedAt,
-      imagePath, productUrl: normalizeUrl(productUrl) ?? undefined,
+      productUrl: normalizeUrl(productUrl) ?? undefined,
     });
   }
 
@@ -110,24 +82,9 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
           <NumInput value={main} onChange={setMain} />
         </Field>
 
-        <div className="space-y-3">
-          <div className="text-sm font-bold">Foto & link produk <span className="font-normal text-muted">(opsional)</span></div>
-          <div className="flex flex-wrap items-center gap-3">
-            {preview
-              // eslint-disable-next-line @next/next/no-img-element
-              ? <img src={preview} alt="Pratinjau foto" className="h-24 w-24 rounded-xl border-2 border-line object-cover" />
-              : goal?.imagePath && !dropImage ? <GoalImage path={goal.imagePath} alt={title || "Foto impian"} className="h-24 w-24" /> : null}
-            <label className="btn cursor-pointer focus-within:outline focus-within:outline-[3px] focus-within:outline-pink">
-              📷 {hasPhoto ? "Ganti foto" : "Pilih foto"}
-              <input type="file" accept="image/*" className="sr-only" onChange={onPickFile} />
-            </label>
-            {hasPhoto && <button type="button" className="btn" onClick={removePhoto}>Hapus foto</button>}
-          </div>
-          {errors.image && <p role="alert" className="text-sm font-semibold text-pink">{errors.image}</p>}
-          <Field label="Link produk" error={errors.url}>
-            <input className="input" inputMode="url" autoCapitalize="none" value={productUrl} onChange={(e) => setProductUrl(e.target.value)} placeholder="mis. tokopedia.com/nama-produk" />
-          </Field>
-        </div>
+        <Field label="Link produk (opsional)" error={errors.url}>
+          <input className="input" inputMode="url" autoCapitalize="none" value={productUrl} onChange={(e) => setProductUrl(e.target.value)} placeholder="mis. tokopedia.com/nama-produk" />
+        </Field>
 
         <div>
           <div className="mb-2 text-sm font-bold">Estimasi kebutuhan lain</div>
@@ -194,7 +151,7 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
 
         <div className="flex justify-end gap-2">
           <button className="btn" onClick={onClose}>Batal</button>
-          <button className="btn btn-primary" onClick={() => void submit()} disabled={saving}>{saving ? "Menyimpan…" : goal ? "Simpan perubahan" : "Simpan impian"}</button>
+          <button className="btn btn-primary" onClick={submit}>{goal ? "Simpan perubahan" : "Simpan impian"}</button>
         </div>
       </div>
     </Modal>
