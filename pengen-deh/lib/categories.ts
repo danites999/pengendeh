@@ -11,3 +11,14 @@ export const CATEGORIES: { id: Category; label: string; emoji: string; color: st
 ];
 
 export const catOf = (id: Category) => CATEGORIES.find((c) => c.id === id) ?? CATEGORIES[CATEGORIES.length - 1];
+
+/** Saran "estimasi kebutuhan lain" yang berbeda untuk tiap kategori. */
+export const SUGGESTIONS: Record<Category, string[]> = {
+  traveling: ["Penginapan", "Tiket transportasi", "Makan", "Transportasi lokal", "Visa", "Asuransi perjalanan", "Oleh-oleh"],
+  gadget: ["Casing & pelindung layar", "Aksesori", "Charger & kabel", "Garansi tambahan", "Ongkos kirim"],
+  konser: ["Penginapan", "Transportasi", "Makan", "Merchandise", "Biaya admin tiket"],
+  kendaraan: ["Pajak kendaraan", "Asuransi kendaraan", "Balik nama & administrasi", "Helm & perlengkapan", "Servis awal"],
+  darurat: ["Cadangan biaya hidup", "Cadangan biaya kesehatan", "Cadangan cicilan", "Cadangan kebutuhan keluarga"],
+  hobi: ["Aksesori & periferal", "Game / lisensi", "Langganan", "Perawatan & upgrade", "Ongkos kirim"],
+  lainnya: ["Ongkos kirim", "Biaya admin", "Pajak", "Biaya tak terduga"],
+};
