@@ -82,7 +82,7 @@ export default function NotificationBell({ currentUserId, onAccepted }: Props) {
               invites.map((inv) => (
                 <div key={inv.id} className="space-y-3 p-4">
                   <p className="text-sm leading-snug">
-                    <b>{inv.inviter?.full_name || inv.inviter?.email || "Seseorang"}</b> mengajak kamu nabung bareng di wishlist grup{" "}
+                    <b>@{inv.inviter?.username || inv.inviter?.full_name || "seseorang"}</b> mengajak kamu nabung bareng di wishlist grup{" "}
                     <b className="underline">"{inv.goal?.title || "Wishlist Grup"}"</b>
                   </p>
                   <div className="flex gap-2">
