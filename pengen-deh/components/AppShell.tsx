@@ -75,6 +75,13 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     setTimeout(() => setToast(""), 3000);
   }, []);
 
+  // Registrasi Service Worker untuk Notifikasi Layar HP (PWA)
+  useEffect(() => {
+    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+
   const refreshGroupGoals = useCallback(async (userId: string) => {
     try {
       const grp = await groupRepository.loadGroupGoals(userId);
@@ -205,6 +212,9 @@ export default function AppShell({ username, onLogout }: { username?: string; on
           date: d.date,
           contributorId: d.contributorId || currentUser.id,
           recordedBy: currentUser.id,
+          scheduleDate: d.scheduleDate,
+          method: d.method,
+          verified: d.verified,
         });
         await refreshGroupGoals(currentUser.id);
         setDepositFor(null);
@@ -234,13 +244,84 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     patchPersonal(goal.id, (x) => ({ ...x, deposits: x.deposits.filter((d) => d.id !== depositId) }));
   }
 
-  const toggleSchedule = (id: string, item: ScheduleItem) =>
-    patchPersonal(id, (g) => ({
+  async function verifyGroupDeposit(deposit: Deposit) {
+    if (!currentUser) return;
+    try {
+      await groupRepository.toggleVerifyDeposit(deposit);
+      await refreshGroupGoals(currentUser.id);
+      flash(deposit.verified ? "Verifikasi dibatalkan." : "Setoran diverifikasi sah! ✅");
+    } catch (e) {
+      alert(`Gagal memperbarui verifikasi: ${errText(e)}`);
+    }
+  }
+
+  async function nudgeGroupMember(goal: Goal, memberUserId: string, memberUsername: string, suggestedAmount: number) {
+    if (!currentUser) return;
+    const rp = new Intl.NumberFormat("id-ID", {
+      style: "currency",
+      currency: "IDR",
+      maximumFractionDigits: 0,
+    }).format(suggestedAmount);
+
+    try {
+      await groupRepository.sendNudge({
+        goalId: goal.id,
+        fromUserId: currentUser.id,
+        toUserId: memberUserId,
+        message: `Yuk setor bagianmu (${rp}/${goal.frequency}) untuk wishlist grup "${goal.title}"!`,
+      });
+      flash(`Colekan terkirim ke @${memberUsername}! 👋`);
+    } catch (e) {
+      alert(`Gagal mengirim colek: ${errText(e)}`);
+    }
+  }
+
+  // Sinkronisasi Setoran dari Kalender (Pribadi & Grup)
+  async function toggleSchedule(goal: Goal, item: ScheduleItem) {
+    if (goal.type === "group") {
+      if (!currentUser) return;
+      try {
+        if (item.done) {
+          const existing = goal.deposits.find(
+            (d) =>
+              (d.scheduleDate === item.date || d.date === item.date) &&
+              (d.contributorId === currentUser.id || (!d.contributorId && goal.ownerId === currentUser.id))
+          );
+          if (existing) {
+            await groupRepository.removeGroupDeposit(existing.id);
+            flash("Setoran kalender grup dibatalkan.");
+          }
+        } else {
+          await groupRepository.addGroupDeposit({
+            goalId: goal.id,
+            amount: item.amount,
+            date: todayISO(),
+            scheduleDate: item.date,
+            contributorId: currentUser.id,
+            recordedBy: currentUser.id,
+            method: "Via Kalender",
+            verified: goal.ownerId === currentUser.id,
+          });
+          flash("Setoran kalender grup tercatat! 👥");
+        }
+        await refreshGroupGoals(currentUser.id);
+      } catch (e) {
+        alert(`Gagal memperbarui jadwal grup: ${errText(e)}`);
+      }
+      return;
+    }
+
+    patchPersonal(goal.id, (g) => ({
       ...g,
       deposits: item.done
-        ? g.deposits.filter((d) => d.scheduleDate !== item.date)
-        : [...g.deposits, { id: uid(), date: todayISO(), amount: item.amount, scheduleDate: item.date }],
+        ? g.deposits.filter((d) => d.scheduleDate !== item.date && d.date !== item.date)
+        : [
+            ...g.deposits,
+            { id: uid(), date: todayISO(), amount: item.amount, scheduleDate: item.date, method: "Via Kalender" },
+          ],
     }));
+    flash(item.done ? "Setoran kalender dibatalkan." : "Setoran kalender tercatat! ✅");
+  }
 
   async function del(g: Goal) {
     if (!confirm(`Hapus impian "${g.title}"? Riwayat setorannya ikut terhapus.`)) return;
@@ -378,6 +459,10 @@ export default function AppShell({ username, onLogout }: { username?: string; on
   const allCombinedGoals = useMemo(() => [...personalGoals, ...groupGoals], [personalGoals, groupGoals]);
 
   const live = useMemo(() => scopedGoals.filter((g) => !g.purchasedAt), [scopedGoals]);
+  const allActiveCombined = useMemo(
+    () => allCombinedGoals.filter((g) => !g.purchasedAt && !isDone(g)),
+    [allCombinedGoals]
+  );
   const bought = useMemo(() => allCombinedGoals.filter((g) => g.purchasedAt), [allCombinedGoals]);
   const active = useMemo(() => live.filter((g) => !isDone(g)), [live]);
   const finished = useMemo(() => live.filter(isDone), [live]);
@@ -634,6 +719,8 @@ export default function AppShell({ username, onLogout }: { username?: string; on
                       onEdit={() => setForm({ goal: g })}
                       onDelete={() => void del(g)}
                       onRemoveDeposit={(id) => void removeDeposit(g, id)}
+                      onVerifyDeposit={(dep) => void verifyGroupDeposit(dep)}
+                      onNudgeMember={(uidMember, uname, amt) => void nudgeGroupMember(g, uidMember, uname, amt)}
                       onInvite={() => setInviteFor(g)}
                       onLeaveGroup={() => void leaveGroup(g)}
                     />
@@ -656,6 +743,8 @@ export default function AppShell({ username, onLogout }: { username?: string; on
                       onEdit={() => setForm({ goal: g })}
                       onDelete={() => void del(g)}
                       onRemoveDeposit={(id) => void removeDeposit(g, id)}
+                      onVerifyDeposit={(dep) => void verifyGroupDeposit(dep)}
+                      onNudgeMember={(uidMember, uname, amt) => void nudgeGroupMember(g, uidMember, uname, amt)}
                       onInvite={() => setInviteFor(g)}
                       onLeaveGroup={() => void leaveGroup(g)}
                     />
@@ -666,7 +755,13 @@ export default function AppShell({ username, onLogout }: { username?: string; on
           </div>
         )}
 
-        {tab === "kalender" && <ScheduleView goals={active} onToggle={toggleSchedule} />}
+        {tab === "kalender" && (
+          <ScheduleView
+            goals={allActiveCombined}
+            currentUserId={currentUser?.id}
+            onToggle={(goal, item) => void toggleSchedule(goal, item)}
+          />
+        )}
         {tab === "statistik" && <Charts goals={live} />}
         {tab === "riwayat" && (
           <HistoryView
