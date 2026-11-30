@@ -2,6 +2,7 @@
 import type { Goal } from "@/types";
 import { calcNeeds, daysLeft, fmtDate, hostOf, isDone, paceStatus, progressPct, remaining, savedAmount, todayISO, totalTarget } from "@/lib/calculator";
 import { catOf } from "@/lib/categories";
+import GoalIcon from "./GoalIcon";
 import { Rp } from "./Privacy";
 
 interface Props { goal: Goal; onDeposit: () => void; onEdit: () => void; onDelete: () => void; onRemoveDeposit: (id: string) => void; onPurchase?: () => void }
@@ -20,7 +21,7 @@ export default function GoalCard({ goal, onDeposit, onEdit, onDelete, onRemoveDe
   return (
     <article className="card flex flex-col gap-3 p-4">
       <header className="flex items-start gap-3">
-        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border-2 border-line text-xl" style={{ background: cat.color }} aria-hidden>{cat.emoji}</span>
+        <GoalIcon imageUrl={goal.imageUrl} category={goal.category} />
         <div className="min-w-0 flex-1">
           <h3 className="font-display text-lg font-extrabold leading-tight">{goal.title}</h3>
           <p className="text-sm text-muted">{cat.label} · target {fmtDate(goal.targetDate, { day: "numeric", month: "short", year: "numeric" })}</p>
