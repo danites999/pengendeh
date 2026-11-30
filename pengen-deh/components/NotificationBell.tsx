@@ -135,7 +135,6 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
     if (!currentUserId) return;
     void loadAllNotifs();
 
-    // 1. Realtime WebSocket listener
     const ch = supabase
       .channel(`notifs-${currentUserId}`)
       .on(
@@ -150,7 +149,6 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
       )
       .subscribe();
 
-    // 2. Auto-sync saat pengguna kembali membuka aplikasi dari homescreen / tab lain
     const handleResume = () => {
       if (document.visibilityState === "visible") {
         void loadAllNotifs();
@@ -159,7 +157,6 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
     window.addEventListener("focus", handleResume);
     document.addEventListener("visibilitychange", handleResume);
 
-    // 3. Fallback polling ringan setiap 10 detik jika WebSocket dijeda oleh OS HP
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void loadAllNotifs();
@@ -221,7 +218,6 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
     return list;
   }, [goals, currentUserId, dismissedIds]);
 
-  // Kirim Push Notification HP otomatis untuk undangan, pengingat & colek teman yang baru masuk
   useEffect(() => {
     if (notifPerm !== "granted") return;
 
@@ -233,7 +229,7 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
       const senderName = inv.inviter?.username || inv.inviter?.full_name || "Teman";
       const groupTitle = inv.goal?.title || "Wishlist Grup";
       void showSystemPushNotification(
-        `🌟 ${groupTitle}`,
+        `🌟 Undangan ${groupTitle}`,
         `@${senderName} mengundangmu gabung nabung bareng!`,
         tag
       );
@@ -472,10 +468,10 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
                       <div key={inv.id} className="space-y-3 p-4">
                         <div className="space-y-1">
                           <span className="inline-block rounded-full border border-line bg-mango/60 px-2 py-0.5 text-[11px] font-extrabold text-[#16132e]">
-                            👥 Undangan Wishlist Grup
+                            👥 Undangan {groupTitle}
                           </span>
                           <div className="font-display text-base font-extrabold leading-snug text-ink">
-                            🌟 {groupTitle}
+                            🌟 Undangan {groupTitle}
                           </div>
                           <p className="text-xs text-muted">
                             Diajak nabung bareng oleh <b className="text-ink">@{inviterName}</b>
