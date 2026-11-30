@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Deposit, Goal } from "@/types";
-import { calcNeeds, fmtDate, remaining, todayISO, uid } from "@/lib/calculator";
+import { calcNeeds, fmtDate, remaining, todayISO, totalTarget, uid } from "@/lib/calculator";
 import { Field, Modal, NumInput } from "./ui";
 import { Rp } from "./Privacy";
 
@@ -16,17 +16,44 @@ interface Props {
 export default function DepositModal({ goal, currentUserId, currentUserName, onSave, onClose }: Props) {
   const today = todayISO();
   const from = goal.startDate > today ? goal.startDate : today;
-  const n = calcNeeds(remaining(goal), from, goal.targetDate);
-  const suggested = goal.frequency === "harian" ? n.perDay : goal.frequency === "mingguan" ? n.perWeek : n.perMonth;
 
   const isGroup = goal.type === "group";
   const isOwner = isGroup && !!currentUserId && goal.ownerId === currentUserId;
-  const acceptedMembers = (goal.members ?? []).filter((m) => m.status === "accepted" && m.user_id !== currentUserId);
+  const acceptedMembers = (goal.members ?? []).filter((m) => m.status === "accepted" && m.user_id !== goal.ownerId);
+  const participantCount = 1 + acceptedMembers.length;
 
-  const [amount, setAmount] = useState(suggested);
-  const [date, setDate] = useState(today);
   const [contributorId, setContributorId] = useState(currentUserId ?? "");
+
+  // Hitung saran nominal sesuai porsi anggota yang dipilih
+  function getSuggestedForUser(targetUserId: string): number {
+    if (!isGroup) {
+      const n = calcNeeds(remaining(goal), from, goal.targetDate);
+      return goal.frequency === "harian" ? n.perDay : goal.frequency === "mingguan" ? n.perWeek : n.perMonth;
+    }
+
+    const sharePct =
+      goal.splitMode === "custom" && goal.customSplits && typeof goal.customSplits[targetUserId] === "number"
+        ? goal.customSplits[targetUserId]
+        : 100 / Math.max(1, participantCount);
+
+    const targetShare = Math.round(totalTarget(goal) * (sharePct / 100));
+    const savedByUser = goal.deposits
+      .filter((d) => d.contributorId === targetUserId || (!d.contributorId && targetUserId === goal.ownerId))
+      .reduce((s, d) => s + d.amount, 0);
+    const remShare = Math.max(0, targetShare - savedByUser);
+
+    const n = calcNeeds(remShare, from, goal.targetDate);
+    return goal.frequency === "harian" ? n.perDay : goal.frequency === "mingguan" ? n.perWeek : n.perMonth;
+  }
+
+  const [amount, setAmount] = useState(() => getSuggestedForUser(currentUserId ?? ""));
+  const [date, setDate] = useState(today);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    setAmount(getSuggestedForUser(contributorId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contributorId]);
 
   function submit() {
     if (amount <= 0) return setError("Nominal tabungan harus lebih dari Rp 0.");
@@ -51,7 +78,7 @@ export default function DepositModal({ goal, currentUserId, currentUserName, onS
     <Modal title="Catat Tabungan" onClose={onClose}>
       <div className="space-y-4">
         <p className="text-sm text-muted">
-          {goal.title} · sisa <b className="text-ink"><Rp value={remaining(goal)} /></b>
+          {goal.title} · sisa grup <b className="text-ink"><Rp value={remaining(goal)} /></b>
         </p>
 
         {isOwner && (
