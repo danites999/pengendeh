@@ -75,7 +75,6 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     setTimeout(() => setToast(""), 3000);
   }, []);
 
-  // Registrasi Service Worker untuk Notifikasi Layar HP (PWA)
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -90,6 +89,21 @@ export default function AppShell({ username, onLogout }: { username?: string; on
       setSyncError(`Gagal memuat wishlist grup: ${errText(e)}`);
     }
   }, []);
+
+  // Sinkronisasi diam-diam tanpa mengubah layar menjadi loading penuh
+  const silentSyncAll = useCallback(async (userId?: string) => {
+    try {
+      const data = await repository.load();
+      if (data) {
+        setPersonalGoals(data.goals.filter((g) => (g.type ?? "personal") === "personal"));
+        setCapacity(data.monthlyCapacity ?? 0);
+        capRef.current = data.monthlyCapacity ?? 0;
+      }
+      if (userId) {
+        await refreshGroupGoals(userId);
+      }
+    } catch {}
+  }, [refreshGroupGoals]);
 
   const loadAll = useCallback(async (isManualRefresh = false) => {
     if (isManualRefresh) {
@@ -132,18 +146,44 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     void loadAll(false);
   }, [loadAll]);
 
+  // Realtime WebSocket untuk semua perubahan grup + auto-sync saat aplikasi homescreen dibuka kembali
   useEffect(() => {
     if (!currentUser) return;
+
     const ch = supabase
-      .channel(`group-deposits-${currentUser.id}`)
+      .channel(`realtime-sync-${currentUser.id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "deposits" }, () => {
         void refreshGroupGoals(currentUser.id);
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "goal_members" }, () => {
+        void refreshGroupGoals(currentUser.id);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "goals" }, () => {
+        void silentSyncAll(currentUser.id);
+      })
       .subscribe();
+
+    const handleResume = () => {
+      if (document.visibilityState === "visible") {
+        void silentSyncAll(currentUser.id);
+      }
+    };
+    window.addEventListener("focus", handleResume);
+    document.addEventListener("visibilitychange", handleResume);
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshGroupGoals(currentUser.id);
+      }
+    }, 12000);
+
     return () => {
       void supabase.removeChannel(ch);
+      window.removeEventListener("focus", handleResume);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.clearInterval(interval);
     };
-  }, [currentUser, refreshGroupGoals]);
+  }, [currentUser, refreshGroupGoals, silentSyncAll]);
 
   const persistPersonal = useCallback((next: Goal[], cap: number) => {
     const d: AppData = { version: 1, goals: next, monthlyCapacity: cap || undefined };
@@ -276,7 +316,6 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     }
   }
 
-  // Sinkronisasi Setoran dari Kalender (Pribadi & Grup)
   async function toggleSchedule(goal: Goal, item: ScheduleItem) {
     if (goal.type === "group") {
       if (!currentUser) return;
