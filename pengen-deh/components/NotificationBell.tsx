@@ -1,130 +1,106 @@
-'use client';
+"use client";
+import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
+import { groupRepository } from "@/lib/groupRepository";
+import type { GoalMember } from "@/types";
 
-import React, { useEffect, useState } from 'react';
-import { Bell, Check, X, Users } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { groupRepository } from '@/lib/groupRepository';
-import { GoalMember } from '@/types';
-
-interface NotificationBellProps {
+interface Props {
   currentUserId: string;
-  onInvitationResponded: () => void;
+  onAccepted: () => void;
 }
 
-export default function NotificationBell({
-  currentUserId,
-  onInvitationResponded,
-}: NotificationBellProps) {
+export default function NotificationBell({ currentUserId, onAccepted }: Props) {
   const [invites, setInvites] = useState<GoalMember[]>([]);
-  const [isOpen, setIsOpen] = useState(false);
-  const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadInvites = async () => {
     try {
       const data = await groupRepository.getPendingInvitations(currentUserId);
       setInvites(data);
-    } catch (err) {
-      console.error('Gagal memuat undangan:', err);
-    }
+    } catch {}
   };
 
   useEffect(() => {
     if (!currentUserId) return;
-    loadInvites();
+    void loadInvites();
 
-    const channel = supabase
+    const ch = supabase
       .channel(`invites-${currentUserId}`)
       .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'goal_members',
-          filter: `user_id=eq.${currentUserId}`,
-        },
-        () => loadInvites()
+        "postgres_changes",
+        { event: "*", schema: "public", table: "goal_members", filter: `user_id=eq.${currentUserId}` },
+        () => void loadInvites()
       )
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel);
+      void supabase.removeChannel(ch);
     };
   }, [currentUserId]);
 
-  const handleRespond = async (inviteId: string, decision: 'accepted' | 'declined') => {
-    setLoadingId(inviteId);
+  async function respond(id: string, decision: "accepted" | "declined") {
+    setBusyId(id);
     try {
-      await groupRepository.respondToInvitation(inviteId, decision);
-      setInvites((prev) => prev.filter((item) => item.id !== inviteId));
-      if (decision === 'accepted') {
-        onInvitationResponded();
-      }
+      await groupRepository.respondToInvitation(id, decision);
+      setInvites((prev) => prev.filter((x) => x.id !== id));
+      if (decision === "accepted") onAccepted();
     } catch {
-      alert('Gagal memproses undangan.');
+      alert("Gagal memproses ajakan.");
     } finally {
-      setLoadingId(null);
+      setBusyId(null);
     }
-  };
+  }
 
   return (
     <div className="relative">
       <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="relative p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-        aria-label="Notifikasi Undangan"
+        type="button"
+        className="btn relative"
+        onClick={() => setOpen((v) => !v)}
+        aria-label="Notifikasi ajakan wishlist grup"
       >
-        <Bell className="w-5 h-5 text-slate-700 dark:text-slate-200" />
+        🔔
         {invites.length > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white">
+          <span className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-line bg-pink text-xs font-extrabold text-white">
             {invites.length}
           </span>
         )}
       </button>
 
-      {isOpen && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-50 overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <span className="font-semibold text-sm flex items-center gap-2">
-              <Users className="w-4 h-4 text-emerald-500" />
-              Ajakan Wishlist Grup
-            </span>
-            <span className="text-xs text-slate-400">{invites.length} menunggu</span>
+      {open && (
+        <div className="card absolute right-0 z-50 mt-2 w-80 overflow-hidden bg-surface p-0 sm:w-96">
+          <div className="flex items-center justify-between border-b-2 border-line bg-mango px-4 py-2.5 text-[#16132e]">
+            <span className="font-display text-sm font-extrabold">👥 Ajakan Wishlist Grup</span>
+            <span className="text-xs font-bold">{invites.length} baru</span>
           </div>
 
-          <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="max-h-80 divide-y-2 divide-dashed divide-line overflow-y-auto">
             {invites.length === 0 ? (
-              <div className="p-6 text-center text-sm text-slate-500">
-                Belum ada ajakan wishlist grup baru.
-              </div>
+              <p className="p-5 text-center text-sm text-muted">Belum ada ajakan wishlist grup.</p>
             ) : (
-              invites.map((invite) => (
-                <div key={invite.id} className="p-4 space-y-3">
-                  <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
-                    <span className="font-semibold">
-                      {invite.inviter?.full_name || invite.inviter?.email || 'Seseorang'}
-                    </span>{' '}
-                    mengajak kamu bergabung ke wishlist grup{' '}
-                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                      "{invite.goal?.title || 'Wishlist Grup'}"
-                    </span>
+              invites.map((inv) => (
+                <div key={inv.id} className="space-y-3 p-4">
+                  <p className="text-sm leading-snug">
+                    <b>{inv.inviter?.full_name || inv.inviter?.email || "Seseorang"}</b> mengajak kamu nabung bareng di wishlist grup{" "}
+                    <b className="underline">"{inv.goal?.title || "Wishlist Grup"}"</b>
                   </p>
-
-                  <div className="flex items-center gap-2">
+                  <div className="flex gap-2">
                     <button
-                      disabled={loadingId === invite.id}
-                      onClick={() => handleRespond(invite.id, 'accepted')}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition disabled:opacity-50"
+                      type="button"
+                      disabled={busyId === inv.id}
+                      onClick={() => void respond(inv.id, "accepted")}
+                      className="btn btn-primary flex-1 !py-1.5 text-xs"
                     >
-                      <Check className="w-3.5 h-3.5" />
-                      Terima
+                      ✅ Terima
                     </button>
                     <button
-                      disabled={loadingId === invite.id}
-                      onClick={() => handleRespond(invite.id, 'declined')}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-medium transition disabled:opacity-50"
+                      type="button"
+                      disabled={busyId === inv.id}
+                      onClick={() => void respond(inv.id, "declined")}
+                      className="btn flex-1 !py-1.5 text-xs"
                     >
-                      <X className="w-3.5 h-3.5" />
-                      Tolak
+                      ✕ Tolak
                     </button>
                   </div>
                 </div>
