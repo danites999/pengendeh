@@ -12,20 +12,20 @@ interface Props {
 }
 
 export default function InviteMemberModal({ goal, currentUserId, onInvited, onClose }: Props) {
-  const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<{ err?: boolean; text: string } | null>(null);
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
     setMsg(null);
-    if (!email.trim()) return;
+    if (!username.trim()) return;
 
     setLoading(true);
     try {
-      const target = await groupRepository.findUserByEmail(email);
+      const target = await groupRepository.findUserByUsername(username);
       if (!target) {
-        setMsg({ err: true, text: "Email tidak ditemukan. Pastikan temanmu sudah daftar/login di Pengen Deh." });
+        setMsg({ err: true, text: "Username tidak ditemukan. Pastikan temanmu sudah mendaftar di Pengen Deh." });
         return;
       }
       if (target.id === currentUserId) {
@@ -34,8 +34,8 @@ export default function InviteMemberModal({ goal, currentUserId, onInvited, onCl
       }
 
       await groupRepository.inviteMember(goal.id, target.id, currentUserId);
-      setMsg({ text: `Ajakan terkirim ke ${target.full_name || target.email}! 🎉` });
-      setEmail("");
+      setMsg({ text: `Ajakan terkirim ke @${target.username || target.full_name}! 🎉` });
+      setUsername("");
       onInvited();
     } catch (err) {
       setMsg({ err: true, text: err instanceof Error ? err.message : "Gagal mengajak user." });
@@ -54,15 +54,17 @@ export default function InviteMemberModal({ goal, currentUserId, onInvited, onCl
         </p>
 
         <form onSubmit={(e) => void handleInvite(e)} className="space-y-3">
-          <Field label="Email akun Pengen Deh temanmu" error={msg?.err ? msg.text : undefined}>
+          <Field label="Username akun Pengen Deh temanmu" error={msg?.err ? msg.text : undefined}>
             <div className="flex gap-2">
               <input
-                type="email"
+                type="text"
                 required
+                autoCapitalize="none"
+                autoCorrect="off"
                 className="input flex-1"
-                placeholder="teman@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                placeholder="mis. budi123"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
               />
               <button type="submit" disabled={loading} className="btn btn-primary shrink-0">
                 {loading ? "Mengirim…" : "+ Ajak"}
@@ -81,8 +83,7 @@ export default function InviteMemberModal({ goal, currentUserId, onInvited, onCl
               {members.map((m) => (
                 <li key={m.id} className="flex items-center justify-between rounded-xl border-2 border-line px-3 py-2">
                   <div>
-                    <div className="font-bold">{m.profile?.full_name || "User"}</div>
-                    <div className="text-xs text-muted">{m.profile?.email}</div>
+                    <div className="font-bold">@{m.profile?.username || m.profile?.full_name || "user"}</div>
                   </div>
                   <span
                     className={`rounded-full border-2 border-line px-2.5 py-0.5 text-xs font-bold ${
