@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import type { Goal } from "@/types";
+import type { Deposit, Goal } from "@/types";
 import { calcNeeds, fmtDate, isDone, progressPct, remaining, savedAmount, todayISO, totalTarget } from "@/lib/calculator";
 import { CATEGORIES } from "@/lib/categories";
 import { Rp } from "./Privacy";
@@ -12,6 +12,8 @@ interface Props {
   onEdit: () => void;
   onDelete: () => void;
   onRemoveDeposit: (depositId: string) => void;
+  onVerifyDeposit?: (deposit: Deposit) => void;
+  onNudgeMember?: (memberUserId: string, memberUsername: string, suggestedAmount: number) => void;
   onPurchase?: () => void;
   onInvite?: () => void;
   onLeaveGroup?: () => void;
@@ -50,6 +52,15 @@ function formatMonthsAndDaysLeft(todayStr: string, targetStr: string): { text: s
   return { text: `⏳ ${totalDays} hari lagi`, overdue: false };
 }
 
+function formatDaysAhead(days: number): string {
+  if (days <= 0) return "hari ini";
+  const months = Math.floor(days / 30);
+  const rem = days % 30;
+  if (months > 0 && rem > 0) return `${months} bulan ${rem} hari`;
+  if (months > 0) return `${months} bulan`;
+  return `${days} hari`;
+}
+
 export default function GoalCard({
   goal,
   currentUserId,
@@ -57,11 +68,16 @@ export default function GoalCard({
   onEdit,
   onDelete,
   onRemoveDeposit,
+  onVerifyDeposit,
+  onNudgeMember,
   onPurchase,
   onInvite,
   onLeaveGroup,
 }: Props) {
   const [showHistory, setShowHistory] = useState(false);
+  const [showSim, setShowSim] = useState(false);
+  const [extraBoost, setExtraBoost] = useState(0);
+  const [nudgedIds, setNudgedIds] = useState<string[]>([]);
 
   const cat = CATEGORIES.find((c) => c.id === goal.category) ?? CATEGORIES[CATEGORIES.length - 1];
   const target = totalTarget(goal);
@@ -124,6 +140,46 @@ export default function GoalCard({
 
   const mySplit = splitBreakdown.find((s) => s.userId === currentUserId);
 
+  // Perhitungan Simulasi "Kalau Nabung Lebih Cepat"
+  const baseSimAmount = isGroup && mySplit ? mySplit.userPerPeriod : perPeriod;
+  const baseSimLeft = isGroup && mySplit ? mySplit.remainingShare : left;
+  const maxBoost = Math.max(50000, Math.round(baseSimAmount * 2));
+  const stepBoost = goal.frequency === "harian" ? 5000 : goal.frequency === "mingguan" ? 25000 : 50000;
+
+  const periodDays = goal.frequency === "harian" ? 1 : goal.frequency === "mingguan" ? 7 : 30;
+  const normalPeriodsNeeded = baseSimAmount > 0 ? Math.ceil(baseSimLeft / baseSimAmount) : 0;
+  const boostedPeriodsNeeded =
+    baseSimAmount + extraBoost > 0 ? Math.ceil(baseSimLeft / (baseSimAmount + extraBoost)) : 0;
+  const savedPeriods = Math.max(0, normalPeriodsNeeded - boostedPeriodsNeeded);
+  const savedDaysEstimate = savedPeriods * periodDays;
+
+  // Bagikan Kartu Progres ke WhatsApp
+  function handleShareWhatsApp() {
+    const fmt = (n: number) =>
+      new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n);
+
+    const memberLines = splitBreakdown
+      .map(
+        (m) =>
+          `• @${m.username} (${m.sharePct.toFixed(1).replace(/\.0$/, "")}%): ${fmt(m.savedByUser)} / ${fmt(m.targetShare)}`
+      )
+      .join("\n");
+
+    const text = [
+      `🌟 *Update Wishlist Grup: ${goal.title}*`,
+      `📊 Progres: *${pct}%* (${fmt(saved)} / ${fmt(target)})`,
+      `🎯 Target: ${fmtDate(goal.targetDate)} (${countdown.text})`,
+      ``,
+      `*Rincian Tabungan Anggota:*`,
+      memberLines,
+      ``,
+      `Yuk semangat nabung bareng di *Pengen Deh*! 💪`,
+    ].join("\n");
+
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(waUrl, "_blank", "noopener,noreferrer");
+  }
+
   return (
     <article className="card flex flex-col justify-between gap-4 p-4 sm:p-5">
       <div className="space-y-3">
@@ -133,11 +189,23 @@ export default function GoalCard({
             {cat.label}
           </span>
 
-          {isGroup && (
-            <span className="inline-flex items-center gap-1 rounded-full border-2 border-line bg-mint px-2.5 py-0.5 text-xs font-extrabold text-[#16132e]">
-              👥 Grup ({participants.length} orang)
-            </span>
-          )}
+          <div className="flex items-center gap-1.5">
+            {isGroup && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleShareWhatsApp}
+                  title="Bagikan progres ke WhatsApp"
+                  className="inline-flex items-center gap-1 rounded-full border-2 border-line bg-surface px-2.5 py-0.5 text-xs font-extrabold hover:bg-mint hover:text-[#16132e]"
+                >
+                  📲 Share WA
+                </button>
+                <span className="inline-flex items-center gap-1 rounded-full border-2 border-line bg-mint px-2.5 py-0.5 text-xs font-extrabold text-[#16132e]">
+                  👥 {participants.length}
+                </span>
+              </>
+            )}
+          </div>
         </div>
 
         {goal.imageUrl && (
@@ -218,34 +286,107 @@ export default function GoalCard({
                   )}
                 </div>
               )}
+
+              {/* Simulasi "Kalau Nabung Lebih Cepat" (Slider) */}
+              <div className="border-t border-dashed border-line pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSim((v) => !v)}
+                  className="font-bold underline hover:text-pink"
+                >
+                  {showSim ? "▲ Tutup simulasi percepatan" : "⚡ Simulasi kalau nabung lebih cepat"}
+                </button>
+
+                {showSim && (
+                  <div className="mt-2 space-y-2 rounded-lg border border-line bg-bg p-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-muted">Tambah setoran / {goal.frequency}:</span>
+                      <span className="font-extrabold text-pink">
+                        +<Rp value={extraBoost} />
+                      </span>
+                    </div>
+
+                    <input
+                      type="range"
+                      min={0}
+                      max={maxBoost}
+                      step={stepBoost}
+                      value={extraBoost}
+                      onChange={(e) => setExtraBoost(Number(e.target.value))}
+                      aria-label="Simulasi tambahan tabungan"
+                      className="w-full accent-[#FF5C8A]"
+                    />
+
+                    <div className="text-[11px] leading-snug">
+                      Total setoran jadi <b><Rp value={baseSimAmount + extraBoost} /></b> / {goal.frequency}.{" "}
+                      {savedDaysEstimate > 0 ? (
+                        <span className="font-extrabold text-mint">
+                          🚀 Tercapai sekitar {formatDaysAhead(savedDaysEstimate)} lebih cepat!
+                        </span>
+                      ) : (
+                        <span className="text-muted">Geser ke kanan untuk lihat percepatannya.</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
 
+          {/* Rincian Porsi & Tombol Colek Anggota */}
           {isGroup && splitBreakdown.length > 0 && (
             <div className="space-y-1.5 border-t border-dashed border-line pt-2">
               <div className="font-bold text-muted">Rincian porsi anggota:</div>
-              {splitBreakdown.map((m) => (
-                <div key={m.userId} className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-bg px-2 py-1">
-                  <span className="font-bold">
-                    @{m.username}{" "}
-                    <span className="text-[11px] font-normal text-muted">
-                      ({m.sharePct.toFixed(1).replace(/\.0$/, "")}%)
+              {splitBreakdown.map((m) => {
+                const canNudge = isOwner && !done && m.userId !== currentUserId && m.remainingShare > 0;
+                const alreadyNudged = nudgedIds.includes(m.userId);
+                return (
+                  <div
+                    key={m.userId}
+                    className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-bg px-2 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold">
+                        @{m.username}{" "}
+                        <span className="text-[11px] font-normal text-muted">
+                          ({m.sharePct.toFixed(1).replace(/\.0$/, "")}%)
+                        </span>
+                      </div>
+                      {canNudge && onNudgeMember && (
+                        <button
+                          type="button"
+                          disabled={alreadyNudged}
+                          onClick={() => {
+                            onNudgeMember(m.userId, m.username, m.userPerPeriod);
+                            setNudgedIds((prev) => [...prev, m.userId]);
+                          }}
+                          className={`mt-1 inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10px] font-extrabold ${
+                            alreadyNudged
+                              ? "bg-mint text-[#16132e]"
+                              : "bg-mango/70 text-[#16132e] hover:bg-pink hover:text-white"
+                          }`}
+                        >
+                          {alreadyNudged ? "✅ Tercolek" : "👋 Colek Nabung"}
+                        </button>
+                      )}
+                    </div>
+
+                    <span className="text-right">
+                      <b><Rp value={m.savedByUser} /></b> / <Rp value={m.targetShare} />
+                      {!done && m.remainingShare > 0 && (
+                        <span className="block text-[11px] text-muted">
+                          saran: <Rp value={m.userPerPeriod} />/{goal.frequency}
+                        </span>
+                      )}
                     </span>
-                  </span>
-                  <span className="text-right">
-                    <b><Rp value={m.savedByUser} /></b> / <Rp value={m.targetShare} />
-                    {!done && m.remainingShare > 0 && (
-                      <span className="block text-[11px] text-muted">
-                        saran: <Rp value={m.userPerPeriod} />/{goal.frequency}
-                      </span>
-                    )}
-                  </span>
-                </div>
-              ))}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
 
+        {/* Riwayat Setoran & Verifikasi */}
         {goal.deposits.length > 0 && (
           <div>
             <button
@@ -257,33 +398,59 @@ export default function GoalCard({
             </button>
 
             {showHistory && (
-              <ul className="mt-2 max-h-40 space-y-1.5 overflow-y-auto rounded-xl border-2 border-line bg-bg p-2 text-xs">
+              <ul className="mt-2 max-h-48 space-y-1.5 overflow-y-auto rounded-xl border-2 border-line bg-bg p-2 text-xs">
                 {[...goal.deposits].reverse().map((d) => {
                   const canDeleteDeposit = !isGroup || isOwner || d.contributorId === currentUserId;
                   return (
                     <li
                       key={d.id}
-                      className="flex items-center justify-between gap-2 border-b border-dashed border-line pb-1 last:border-none last:pb-0"
+                      className="flex items-center justify-between gap-2 border-b border-dashed border-line pb-1.5 last:border-none last:pb-0"
                     >
-                      <div className="min-w-0">
-                        <div className="font-bold">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1 font-bold">
                           <Rp value={d.amount} />
                           {isGroup && d.contributorName && (
-                            <span className="ml-1 font-normal text-muted">oleh @{d.contributorName}</span>
+                            <span className="font-normal text-muted">oleh @{d.contributorName}</span>
+                          )}
+                          {isGroup && d.verified && (
+                            <span
+                              title="Terverifikasi oleh pembuat grup"
+                              className="rounded-full bg-mint px-1.5 py-0.2 text-[10px] font-extrabold text-[#16132e]"
+                            >
+                              ✅ Sah
+                            </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-muted">{fmtDate(d.date)}</div>
+                        <div className="text-[11px] text-muted">
+                          {fmtDate(d.date)}
+                          {d.method ? ` · ${d.method}` : ""}
+                        </div>
                       </div>
-                      {canDeleteDeposit && (
-                        <button
-                          type="button"
-                          onClick={() => onRemoveDeposit(d.id)}
-                          aria-label="Hapus setoran"
-                          className="shrink-0 rounded-lg border border-line px-1.5 py-0.5 text-[11px] font-bold hover:bg-pink hover:text-white"
-                        >
-                          ✕
-                        </button>
-                      )}
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        {isGroup && isOwner && onVerifyDeposit && (
+                          <button
+                            type="button"
+                            onClick={() => onVerifyDeposit(d)}
+                            title={d.verified ? "Batalkan verifikasi" : "Verifikasi setoran ini"}
+                            className={`rounded-lg border border-line px-1.5 py-0.5 text-[10px] font-extrabold ${
+                              d.verified ? "bg-mint text-[#16132e]" : "bg-surface hover:bg-mint/50"
+                            }`}
+                          >
+                            {d.verified ? "✓ Sah" : "Verifikasi"}
+                          </button>
+                        )}
+                        {canDeleteDeposit && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveDeposit(d.id)}
+                            aria-label="Hapus setoran"
+                            className="rounded-lg border border-line px-1.5 py-0.5 text-[11px] font-bold hover:bg-pink hover:text-white"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
                     </li>
                   );
                 })}
