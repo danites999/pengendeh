@@ -1,29 +1,33 @@
-// Tipe data utama aplikasi.
-export type Category = "traveling" | "gadget" | "konser" | "kendaraan" | "darurat" | "hobi" | "lainnya";
-export type Frequency = "harian" | "mingguan" | "bulanan";
+export type GoalType = 'personal' | 'group';
+export type InviteStatus = 'pending' | 'accepted' | 'declined';
 
-/** Biaya pendukung (penginapan, ongkos, dll). */
-export interface CostItem { id: string; label: string; amount: number }
-
-/** Satu catatan setoran. scheduleDate terisi jika dicentang dari kalender jadwal. */
-export interface Deposit { id: string; date: string; amount: number; scheduleDate?: string }
-
-export interface Goal {
+export interface UserProfile {
   id: string;
-  title: string;
-  category: Category;
-  mainAmount: number;
-  extras: CostItem[];
-  startDate: string; // YYYY-MM-DD
-  targetDate: string; // YYYY-MM-DD
-  initialBalance: number;
-  frequency: Frequency;
-  deposits: Deposit[];
-  createdAt: string;
-  isSample?: boolean;
-  productUrl?: string; // link produk (http/https)
-  imageUrl?: string; // alamat gambar produk (hotlink, tidak disimpan di Storage)
-  purchasedAt?: string; // YYYY-MM-DD, terisi saat ditandai "sudah dibeli" (masuk Riwayat)
+  email: string;
+  full_name: string;
 }
 
-export interface AppData { version: 1; goals: Goal[]; monthlyCapacity?: number }
+export interface GoalMember {
+  id: string;
+  goal_id: string;
+  user_id: string;
+  invited_by?: string;
+  role: 'owner' | 'member';
+  status: InviteStatus;
+  created_at: string;
+  profile?: UserProfile;
+  inviter?: UserProfile;
+  goal?: {
+    id: string;
+    title: string;
+    target_amount: number;
+  };
+}
+
+export interface GroupDepositInput {
+  goalId: string;
+  amount: number;
+  note?: string;
+  contributorId: string; // Pemilik uang yang ditabung
+  recordedBy: string;    // User yang mencatat ke sistem
+}
