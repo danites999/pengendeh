@@ -10,6 +10,7 @@ export type Category =
 export type Frequency = "harian" | "mingguan" | "bulanan";
 export type GoalType = "personal" | "group";
 export type InviteStatus = "pending" | "accepted" | "declined";
+export type SplitMode = "equal" | "custom";
 
 export interface CostItem {
   id: string;
@@ -70,6 +71,8 @@ export interface Goal {
   ownerId?: string;
   ownerName?: string;
   members?: GoalMember[];
+  splitMode?: SplitMode;
+  customSplits?: Record<string, number>; // userId -> persentase (0 - 100)
 }
 
 export interface AppData {
