@@ -108,6 +108,15 @@ export const groupRepository = {
     if (error) throw formatSupabaseError(error);
   },
 
+  async leaveGroupGoal(goalId: string, userId: string) {
+    const { error } = await supabase
+      .from("goal_members")
+      .delete()
+      .eq("goal_id", goalId)
+      .eq("user_id", userId);
+    if (error) throw formatSupabaseError(error);
+  },
+
   async loadGroupGoals(userId: string): Promise<Goal[]> {
     const { data: owned, error: errOwned } = await supabase
       .from("goals")
