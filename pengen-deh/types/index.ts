@@ -22,6 +22,7 @@ export interface Goal {
   createdAt: string;
   isSample?: boolean;
   productUrl?: string; // link produk (http/https)
+  imageUrl?: string; // alamat gambar produk (hotlink, tidak disimpan di Storage)
   purchasedAt?: string; // YYYY-MM-DD, terisi saat ditandai "sudah dibeli" (masuk Riwayat)
 }
 
