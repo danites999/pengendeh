@@ -13,6 +13,8 @@ interface Props {
   onClose: () => void;
 }
 
+const QUICK_METHODS = ["Transfer Bank", "QRIS / E-Wallet", "Cash / Tunai"];
+
 export default function DepositModal({ goal, currentUserId, currentUserName, onSave, onClose }: Props) {
   const today = todayISO();
   const from = goal.startDate > today ? goal.startDate : today;
@@ -24,7 +26,6 @@ export default function DepositModal({ goal, currentUserId, currentUserName, onS
 
   const [contributorId, setContributorId] = useState(currentUserId ?? "");
 
-  // Hitung saran nominal sesuai porsi anggota yang dipilih
   function getSuggestedForUser(targetUserId: string): number {
     if (!isGroup) {
       const n = calcNeeds(remaining(goal), from, goal.targetDate);
@@ -48,6 +49,7 @@ export default function DepositModal({ goal, currentUserId, currentUserName, onS
 
   const [amount, setAmount] = useState(() => getSuggestedForUser(currentUserId ?? ""));
   const [date, setDate] = useState(today);
+  const [method, setMethod] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -71,6 +73,8 @@ export default function DepositModal({ goal, currentUserId, currentUserName, onS
       amount,
       contributorId: isGroup ? (isOwner ? contributorId : currentUserId) : undefined,
       contributorName: isGroup ? contributorName : undefined,
+      method: method.trim() || undefined,
+      verified: isOwner ? true : false,
     });
   }
 
@@ -78,7 +82,8 @@ export default function DepositModal({ goal, currentUserId, currentUserName, onS
     <Modal title="Catat Tabungan" onClose={onClose}>
       <div className="space-y-4">
         <p className="text-sm text-muted">
-          {goal.title} · sisa grup <b className="text-ink"><Rp value={remaining(goal)} /></b>
+          {goal.title} · sisa {isGroup ? "grup" : "target"}{" "}
+          <b className="text-ink"><Rp value={remaining(goal)} /></b>
         </p>
 
         {isOwner && (
@@ -101,9 +106,35 @@ export default function DepositModal({ goal, currentUserId, currentUserName, onS
         <Field label="Nominal yang disisihkan" error={error}>
           <NumInput value={amount} onChange={(v) => { setAmount(v); setError(""); }} />
         </Field>
+
         <Field label="Tanggal">
           <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
+
+        <Field label="Metode / Catatan Singkat (Opsional)">
+          <input
+            type="text"
+            className="input"
+            placeholder="Mis. Transfer SeaBank, QRIS, Cash…"
+            value={method}
+            onChange={(e) => setMethod(e.target.value)}
+          />
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {QUICK_METHODS.map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMethod(m)}
+                className={`rounded-full border border-line px-2.5 py-0.5 text-[11px] font-bold ${
+                  method === m ? "bg-ink text-bg" : "bg-bg hover:bg-mango/30"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </Field>
+
         <p className="text-xs text-muted">Dicatat untuk {fmtDate(date || today)}.</p>
         <div className="flex justify-end gap-2">
           <button className="btn" onClick={onClose}>Batal</button>
