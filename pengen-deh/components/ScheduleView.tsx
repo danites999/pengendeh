@@ -2,6 +2,7 @@
 import { useContext, useMemo, useState } from "react";
 import type { Goal } from "@/types";
 import { ScheduleItem, addMonths, buildSchedule, fmtDate, monthStart, parseISO, shortRp, todayISO } from "@/lib/calculator";
+import { buildIcs } from "@/lib/ics";
 import { PrivacyContext, Rp } from "./Privacy";
 
 const DOW = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
@@ -14,6 +15,10 @@ export default function ScheduleView({ goals, onToggle }: { goals: Goal[]; onTog
   const goal = goals.find((g) => g.id === id) ?? goals[0];
   const [month, setMonth] = useState(() => monthStart(clamp(goals[0])));
   const sched = useMemo(() => (goal ? buildSchedule(goal) : null), [goal]);
+  const [time, setTime] = useState("08:00");
+  const [dayBefore, setDayBefore] = useState(false);
+  const [scope, setScope] = useState<"one" | "all">("one");
+  const [note, setNote] = useState("");
 
   if (!goal || !sched) return <div className="card p-6 text-center">Belum ada impian aktif. Tambahkan dulu di tab Semua Impian, nanti jadwal nabungnya muncul di sini.</div>;
 
@@ -27,6 +32,22 @@ export default function ScheduleView({ goals, onToggle }: { goals: Goal[]; onTog
   const doneCount = items.filter((i) => i.done).length;
   const today = todayISO();
   const unit = UNIT[goal.frequency];
+
+  /** Buat file .ics lalu bagikan lewat share sheet HP (kalau ada), atau unduh biasa. */
+  async function exportIcs() {
+    const list = scope === "all" ? goals : [goal];
+    const { text, count, total } = buildIcs(list, { time, dayBefore, origin: window.location.origin });
+    if (!count) return setNote("Belum ada setoran mendatang untuk diekspor.");
+    const slug = goal.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "impian";
+    const file = new File([text], scope === "all" ? "pengen-deh-jadwal-nabung.ics" : `pengen-deh-${slug}.ics`, { type: "text/calendar" });
+    const extra = total > count ? ` (${count} setoran terdekat dari ${total}; ekspor lagi nanti untuk yang berikutnya)` : "";
+    try {
+      if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: "Jadwal nabung" }); return setNote(`Jadwal ${count} setoran siap dibuka di Kalender.${extra}`); }
+    } catch (e) { if (e instanceof DOMException && e.name === "AbortError") return; }
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a"); a.href = url; a.download = file.name; a.click(); URL.revokeObjectURL(url);
+    setNote(`File kalender berisi ${count} setoran terunduh. Buka file itu untuk menambahkannya ke Kalender.${extra}`);
+  }
 
   return (
     <div className="space-y-4">
@@ -50,6 +71,32 @@ export default function ScheduleView({ goals, onToggle }: { goals: Goal[]; onTog
         )}
         {sched.missed > 0 && <p className="text-xs text-muted">{sched.missed} tanggal terlewat. Sisanya sudah dibagi ulang ke tanggal berikutnya.</p>}
       </div>
+
+      <details className="card p-4">
+        <summary className="cursor-pointer font-display text-lg font-extrabold">📅 Pengingat di kalender HP</summary>
+        <div className="mt-3 space-y-3 text-sm">
+          <p className="text-muted">Unduh jadwal setoran sebagai file kalender (.ics) berisi alarm pengingat. Bisa dibuka di Google Calendar (Android) maupun Kalender iPhone.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block"><span className="mb-1 block font-bold">Jam pengingat</span>
+              <input type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} /></label>
+            <label className="block"><span className="mb-1 block font-bold">Yang diekspor</span>
+              <select className="input" value={scope} onChange={(e) => setScope(e.target.value as "one" | "all")}>
+                <option value="one">Impian ini saja</option><option value="all">Semua impian aktif</option>
+              </select></label>
+          </div>
+          <label className="flex items-center gap-2 font-semibold">
+            <input type="checkbox" className="h-5 w-5 accent-[#27c3a0]" checked={dayBefore} onChange={(e) => setDayBefore(e.target.checked)} />
+            Ingatkan juga sehari sebelumnya
+          </label>
+          <button className="btn btn-primary" onClick={() => void exportIcs()}>📅 Tambahkan ke kalender HP</button>
+          {note && <p role="status" className="font-semibold">{note}</p>}
+          <ul className="list-disc space-y-1 pl-5 text-xs text-muted">
+            <li>iPhone: ketuk file yang terunduh atau pilih Kalender di menu bagikan, lalu ketuk “Tambahkan Semua”.</li>
+            <li>Android: buka file yang terunduh dengan Google Calendar, lalu simpan.</li>
+            <li>Nominal di kalender adalah gambaran saat diekspor. Setelah menabung, ekspor lagi supaya angkanya terbaru; event yang sama diperbarui, bukan digandakan.</li>
+          </ul>
+        </div>
+      </details>
 
       <div className="card p-4">
         <div className="mb-3 flex items-center justify-between">
