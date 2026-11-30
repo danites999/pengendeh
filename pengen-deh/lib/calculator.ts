@@ -172,3 +172,12 @@ export function normalizeUrl(input: string): string | null {
   } catch { return null; }
 }
 export const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
+
+/** Alamat gambar: seperti normalizeUrl, tapi http dinaikkan ke https (browser memblokir gambar http di halaman https). */
+export function normalizeImageUrl(input: string): string | null {
+  const n = normalizeUrl(input);
+  if (!n) return null;
+  const u = new URL(n);
+  if (u.protocol === "http:") u.protocol = "https:";
+  return u.toString();
+}
