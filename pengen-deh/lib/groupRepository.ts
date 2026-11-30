@@ -1,6 +1,13 @@
 import { supabase } from "./supabase";
 import type { Deposit, Goal, GoalMember, UserProfile } from "@/types";
 
+function formatSupabaseError(error: any): Error {
+  if (!error) return new Error("Terjadi kesalahan tidak dikenal pada server.");
+  if (error instanceof Error) return error;
+  const parts = [error.message, error.details, error.hint, error.code ? `(Kode: ${error.code})` : ""].filter(Boolean);
+  return new Error(parts.length > 0 ? parts.join(" — ") : JSON.stringify(error));
+}
+
 export const groupRepository = {
   async getCurrentUser(): Promise<UserProfile | null> {
     const { data: { user } } = await supabase.auth.getUser();
@@ -34,6 +41,19 @@ export const groupRepository = {
   },
 
   async saveGroupGoal(goal: Goal, ownerId: string) {
+    // Pastikan profil owner ada sebelum insert ke goals
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user && user.id === ownerId) {
+      await supabase.from("profiles").upsert(
+        {
+          id: user.id,
+          email: user.email ?? "",
+          full_name: user.user_metadata?.full_name || user.email?.split("@")[0] || "User",
+        },
+        { onConflict: "id" }
+      );
+    }
+
     const { error } = await supabase.from("goals").upsert({
       id: goal.id,
       user_id: ownerId,
@@ -53,12 +73,12 @@ export const groupRepository = {
         purchasedAt: goal.purchasedAt,
       }),
     });
-    if (error) throw new Error(error.message || error.details || JSON.stringify(error));
+    if (error) throw formatSupabaseError(error);
   },
 
   async deleteGroupGoal(goalId: string) {
     const { error } = await supabase.from("goals").delete().eq("id", goalId);
-    if (error) throw new Error(error.message);
+    if (error) throw formatSupabaseError(error);
   },
 
   async loadGroupGoals(userId: string): Promise<Goal[]> {
@@ -68,7 +88,7 @@ export const groupRepository = {
       .eq("user_id", userId)
       .eq("type", "group");
 
-    if (errOwned) throw new Error(errOwned.message);
+    if (errOwned) throw formatSupabaseError(errOwned);
 
     const { data: joinedRows, error: errJoined } = await supabase
       .from("goal_members")
@@ -76,7 +96,7 @@ export const groupRepository = {
       .eq("user_id", userId)
       .eq("status", "accepted");
 
-    if (errJoined) throw new Error(errJoined.message);
+    if (errJoined) throw formatSupabaseError(errJoined);
 
     const joined = (joinedRows ?? [])
       .map((r: any) => r.goal)
@@ -151,7 +171,7 @@ export const groupRepository = {
     });
     if (error) {
       if (error.code === "23505") throw new Error("User ini sudah pernah diajak ke wishlist grup ini.");
-      throw new Error(error.message);
+      throw formatSupabaseError(error);
     }
   },
 
@@ -166,7 +186,7 @@ export const groupRepository = {
       .eq("user_id", userId)
       .eq("status", "pending")
       .order("created_at", { ascending: false });
-    if (error) throw new Error(error.message);
+    if (error) throw formatSupabaseError(error);
     return (data as unknown as GoalMember[]) ?? [];
   },
 
@@ -175,7 +195,7 @@ export const groupRepository = {
       .from("goal_members")
       .update({ status: decision })
       .eq("id", memberId);
-    if (error) throw new Error(error.message);
+    if (error) throw formatSupabaseError(error);
   },
 
   async addGroupDeposit(params: {
@@ -192,11 +212,11 @@ export const groupRepository = {
       contributor_id: params.contributorId,
       recorded_by: params.recordedBy,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw formatSupabaseError(error);
   },
 
   async removeGroupDeposit(depositId: string) {
     const { error } = await supabase.from("deposits").delete().eq("id", depositId);
-    if (error) throw new Error(error.message);
+    if (error) throw formatSupabaseError(error);
   },
 };
