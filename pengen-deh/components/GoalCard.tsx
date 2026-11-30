@@ -1,8 +1,8 @@
 "use client";
+import { useState } from "react";
 import type { Goal } from "@/types";
-import { calcNeeds, daysLeft, fmtDate, hostOf, isDone, paceStatus, progressPct, remaining, savedAmount, todayISO, totalTarget } from "@/lib/calculator";
-import { catOf } from "@/lib/categories";
-import GoalIcon from "./GoalIcon";
+import { calcNeeds, fmtDate, isDone, progressPct, remaining, savedAmount, todayISO, totalTarget } from "@/lib/calculator";
+import { CATEGORIES } from "@/lib/categories";
 import { Rp } from "./Privacy";
 
 interface Props {
@@ -11,7 +11,7 @@ interface Props {
   onDeposit: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  onRemoveDeposit: (id: string) => void;
+  onRemoveDeposit: (depositId: string) => void;
   onPurchase?: () => void;
   onInvite?: () => void;
 }
@@ -26,140 +26,197 @@ export default function GoalCard({
   onPurchase,
   onInvite,
 }: Props) {
-  const cat = catOf(goal.category);
-  const done = isDone(goal);
+  const [showHistory, setShowHistory] = useState(false);
+
+  const cat = CATEGORIES.find((c) => c.id === goal.category) ?? CATEGORIES[CATEGORIES.length - 1];
+  const target = totalTarget(goal);
+  const saved = savedAmount(goal);
+  const left = remaining(goal);
   const pct = progressPct(goal);
-  const left = daysLeft(goal);
+  const done = isDone(goal);
+
   const today = todayISO();
-  const n = calcNeeds(remaining(goal), goal.startDate > today ? goal.startDate : today, goal.targetDate);
-  const pace = paceStatus(goal);
-  const unit = goal.frequency === "harian" ? "hari" : goal.frequency === "mingguan" ? "minggu" : "bulan";
-  const countdown = done ? "🎉 Tercapai!" : left < 0 ? `Lewat ${-left} hari` : left === 0 ? "Hari ini batasnya!" : `${left} hari lagi`;
+  const from = goal.startDate > today ? goal.startDate : today;
+  const needs = calcNeeds(left, from, goal.targetDate);
+  const perPeriod =
+    goal.frequency === "harian" ? needs.perDay : goal.frequency === "mingguan" ? needs.perWeek : needs.perMonth;
 
   const isGroup = goal.type === "group";
-  const isOwner = !isGroup || goal.ownerId === currentUserId;
-  const acceptedCount = (goal.members ?? []).filter((m) => m.status === "accepted").length;
-
-  // Hitung total kontribusi per anggota untuk wishlist grup
-  const memberTotals = isGroup
-    ? Object.values(
-        goal.deposits.reduce<Record<string, { name: string; total: number }>>((acc, d) => {
-          const key = d.contributorId || d.contributorName || "anon";
-          if (!acc[key]) acc[key] = { name: d.contributorName || "Anggota", total: 0 };
-          acc[key].total += d.amount;
-          return acc;
-        }, {})
-      )
-    : [];
+  const isOwner = !isGroup || !goal.ownerId || goal.ownerId === currentUserId;
+  const acceptedMembers = (goal.members ?? []).filter((m) => m.status === "accepted");
 
   return (
-    <article className="card flex flex-col gap-3 p-4">
-      <header className="flex items-start gap-3">
-        <GoalIcon imageUrl={goal.imageUrl} category={goal.category} />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <h3 className="font-display text-lg font-extrabold leading-tight">{goal.title}</h3>
-            {isGroup && (
-              <span className="rounded-full border border-line bg-mint/40 px-2 py-0.5 text-[11px] font-extrabold">
-                👥 Grup ({acceptedCount + 1})
-              </span>
+    <article className="card flex flex-col justify-between gap-4 p-4 sm:p-5">
+      <div className="space-y-3">
+        {/* Header kategori & badge grup */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-line bg-mango/40 px-2.5 py-0.5 text-xs font-extrabold">
+            <span aria-hidden>{cat.emoji}</span>
+            {cat.label}
+          </span>
+
+          {isGroup && (
+            <span className="inline-flex items-center gap-1 rounded-full border-2 border-line bg-mint px-2.5 py-0.5 text-xs font-extrabold text-[#16132e]">
+              👥 Grup · @{goal.ownerName || "pembuat"}
+            </span>
+          )}
+        </div>
+
+        {/* Gambar opsional */}
+        {goal.imageUrl && (
+          <div className="overflow-hidden rounded-xl border-2 border-line bg-bg">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={goal.imageUrl} alt={goal.title} className="h-36 w-full object-cover" />
+          </div>
+        )}
+
+        {/* Judul & link produk */}
+        <div>
+          <h3 className="break-words font-display text-xl font-extrabold leading-snug">{goal.title}</h3>
+          {goal.productUrl && (
+            <a
+              href={goal.productUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-0.5 inline-block text-xs font-bold underline hover:text-pink"
+            >
+              🔗 Lihat referensi produk
+            </a>
+          )}
+        </div>
+
+        {/* Progress Bar */}
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between gap-2 text-sm">
+            <span className="font-extrabold">
+              <Rp value={saved} /> <span className="font-normal text-muted">/ <Rp value={target} /></span>
+            </span>
+            <span className="font-display text-sm font-extrabold">{pct}%</span>
+          </div>
+          <div className="h-3.5 w-full overflow-hidden rounded-full border-2 border-line bg-bg">
+            <div
+              className={`h-full transition-all ${done ? "bg-mint" : "bg-pink"}`}
+              style={{ width: `${Math.min(100, pct)}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Info target tanggal & setoran */}
+        <div className="rounded-xl border-2 border-dashed border-line p-3 text-xs leading-relaxed">
+          {done ? (
+            <p className="font-bold text-ink">🎉 Target tercapai! Siap dibeli kapan saja.</p>
+          ) : (
+            <>
+              <p>
+                Target: <b>{fmtDate(goal.targetDate)}</b> · Sisa: <b><Rp value={left} /></b>
+              </p>
+              <p className="mt-0.5 text-muted">
+                Saran nabung: <b className="text-ink"><Rp value={perPeriod} /></b> / {goal.frequency}
+              </p>
+            </>
+          )}
+
+          {isGroup && (
+            <p className="mt-1.5 border-t border-dashed border-line pt-1.5 font-semibold text-muted">
+              Anggota bergabung: <b className="text-ink">{acceptedMembers.length + 1} orang</b>
+              {acceptedMembers.length > 0 && (
+                <span>
+                  {" "}
+                  (@{goal.ownerName}, {acceptedMembers.map((m) => `@${m.profile?.username || m.profile?.full_name}`).join(", ")})
+                </span>
+              )}
+            </p>
+          )}
+        </div>
+
+        {/* Riwayat Setoran Collapsible */}
+        {goal.deposits.length > 0 && (
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              className="text-xs font-bold underline hover:text-pink"
+            >
+              {showHistory ? "▲ Sembunyikan riwayat setoran" : `▼ Lihat riwayat setoran (${goal.deposits.length})`}
+            </button>
+
+            {showHistory && (
+              <ul className="mt-2 max-h-40 space-y-1.5 overflow-y-auto rounded-xl border-2 border-line bg-bg p-2 text-xs">
+                {[...goal.deposits].reverse().map((d) => {
+                  const canDeleteDeposit = !isGroup || isOwner || d.contributorId === currentUserId;
+                  return (
+                    <li key={d.id} className="flex items-center justify-between gap-2 border-b border-dashed border-line pb-1 last:border-none last:pb-0">
+                      <div className="min-w-0">
+                        <div className="font-bold">
+                          <Rp value={d.amount} />
+                          {isGroup && d.contributorName && (
+                            <span className="ml-1 font-normal text-muted">oleh @{d.contributorName}</span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-muted">{fmtDate(d.date)}</div>
+                      </div>
+                      {canDeleteDeposit && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveDeposit(d.id)}
+                          aria-label="Hapus setoran"
+                          className="shrink-0 rounded-lg border border-line px-1.5 py-0.5 text-[11px] font-bold hover:bg-pink hover:text-white"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
-          <p className="text-sm text-muted">
-            {cat.label} · target {fmtDate(goal.targetDate, { day: "numeric", month: "short", year: "numeric" })}
-            {isGroup && !isOwner && goal.ownerName ? ` · dibuat ${goal.ownerName}` : ""}
-          </p>
-        </div>
-        <span className={`shrink-0 rounded-full border-2 border-line px-2.5 py-0.5 text-xs font-bold ${done ? "bg-mint text-[#16132e]" : left < 0 ? "bg-pink text-white" : "bg-mango text-[#16132e]"}`}>{countdown}</span>
-      </header>
-
-      <div>
-        <div className="h-4 overflow-hidden rounded-full border-2 border-line bg-bg" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`Progres ${pct}%`}>
-          <div className="h-full bg-mint transition-all" style={{ width: `${pct}%` }} />
-        </div>
-        <div className="mt-1.5 flex justify-between text-sm">
-          <span><b><Rp value={savedAmount(goal)} /></b> <span className="text-muted">terkumpul</span></span>
-          <span className="font-bold">{pct}%</span>
-        </div>
-        <div className="text-sm text-muted">dari <Rp value={totalTarget(goal)} />{goal.extras.length > 0 && ` (termasuk ${goal.extras.length} rincian tambahan)`}</div>
+        )}
       </div>
 
-      {isGroup && memberTotals.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {memberTotals.map((m) => (
-            <span key={m.name} className="rounded-lg border border-line bg-bg px-2 py-0.5 text-xs font-semibold">
-              {m.name}: <b><Rp value={m.total} /></b>
-            </span>
-          ))}
+      {/* Tombol Aksi (Mobile & Desktop Friendly) */}
+      <div className="space-y-2 border-t-2 border-line pt-3">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn btn-primary flex-1 !py-2 text-xs sm:text-sm" onClick={onDeposit}>
+            + Nabung
+          </button>
+
+          {done && onPurchase && isOwner && (
+            <button type="button" className="btn bg-mint !py-2 text-xs !text-[#16132e] sm:text-sm" onClick={onPurchase}>
+              🛍️ Tandai Dibeli
+            </button>
+          )}
         </div>
-      )}
 
-      {!done && (
-        <div className="flex flex-wrap gap-2 text-xs font-bold">
-          <span className="rounded-full border-2 border-line px-2.5 py-1"><Rp value={n.perDay} />/hari</span>
-          <span className="rounded-full border-2 border-line px-2.5 py-1"><Rp value={n.perMonth} />/bulan</span>
-        </div>
-      )}
-
-      {!done && pace.status !== "notstarted" && (
-        <p className={`rounded-xl border-2 border-line px-3 py-2 text-sm font-semibold ${pace.status === "behind" || pace.status === "overdue" ? "bg-pink/20" : "bg-mint/20"}`}>
-          {pace.status === "ontrack" && "✅ Sesuai rencana. Pertahankan!"}
-          {pace.status === "ahead" && <>🚀 Lebih cepat <Rp value={pace.diff} /> dari rencana.</>}
-          {pace.status === "behind" && <>⏳ Tertinggal <Rp value={-pace.diff} /> dari rencana.{pace.catchUp > pace.planned && <> Naikkan setoran jadi <Rp value={pace.catchUp} /> per {unit} supaya tetap tepat waktu.</>}</>}
-          {pace.status === "overdue" && "⚠️ Sudah lewat tanggal target. Atur ulang tanggalnya lewat tombol edit."}
-        </p>
-      )}
-
-      {goal.productUrl ? (
-        <a href={goal.productUrl} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1.5 text-sm font-bold underline">
-          🔗 Lihat produk <span className="font-normal text-muted">({hostOf(goal.productUrl)})</span>
-        </a>
-      ) : (
-        isOwner && <button type="button" onClick={onEdit} className="inline-flex w-fit text-sm font-semibold text-muted underline">🔗 Tambah link produk</button>
-      )}
-
-      <details className="text-sm">
-        <summary className="cursor-pointer font-semibold">Rincian & riwayat setoran</summary>
-        <ul className="mt-2 space-y-1">
-          <li className="flex justify-between"><span>Nominal utama</span><Rp value={goal.mainAmount} /></li>
-          {goal.extras.map((x) => <li key={x.id} className="flex justify-between"><span>{x.label}</span><Rp value={x.amount} /></li>)}
-          {goal.initialBalance > 0 && <li className="flex justify-between text-muted"><span>Saldo awal</span><Rp value={goal.initialBalance} /></li>}
-        </ul>
-        <ul className="mt-3 space-y-1.5 border-t-2 border-dashed border-line pt-2">
-          {goal.deposits.length === 0 && <li className="text-muted">Belum ada setoran. Yuk mulai!</li>}
-          {[...goal.deposits].sort((a, b) => b.date.localeCompare(a.date)).map((d) => (
-            <li key={d.id} className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span>{fmtDate(d.date, { day: "numeric", month: "short", year: "numeric" })}</span>
-                {isGroup && d.contributorName && (
-                  <span className="ml-1.5 rounded bg-mango/60 px-1.5 py-0.5 text-xs font-bold text-[#16132e]">
-                    {d.contributorName}
-                  </span>
-                )}
-              </div>
-              <span className="flex shrink-0 items-center gap-2">
-                <b><Rp value={d.amount} /></b>
-                {(isOwner || d.contributorId === currentUserId) && (
-                  <button className="text-muted hover:text-pink" aria-label="Hapus setoran" onClick={() => onRemoveDeposit(d.id)}>✕</button>
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </details>
-
-      <footer className="mt-auto flex flex-wrap gap-2">
-        {done && onPurchase && isOwner ? (
-          <button className="btn btn-primary flex-1" onClick={onPurchase}>✅ Tandai sudah dibeli</button>
-        ) : (
-          <button className="btn btn-primary flex-1" onClick={onDeposit}>+ Catat Tabungan</button>
+        {/* Tombol khusus pembuat wishlist (Edit, Ajak Teman, Hapus) */}
+        {isOwner && (
+          <div className="flex flex-wrap items-center gap-2">
+            {isGroup && onInvite && (
+              <button
+                type="button"
+                className="btn flex-1 !py-1.5 text-xs"
+                onClick={onInvite}
+              >
+                👥 Ajak
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn flex-1 !py-1.5 text-xs"
+              onClick={onEdit}
+            >
+              ✏️ Edit
+            </button>
+            <button
+              type="button"
+              className="btn flex-1 !py-1.5 text-xs hover:!bg-pink hover:!text-white"
+              onClick={onDelete}
+            >
+              🗑️ Hapus
+            </button>
+          </div>
         )}
-        {isGroup && isOwner && onInvite && (
-          <button className="btn bg-mango text-[#16132e]" onClick={onInvite} aria-label="Ajak teman">👥</button>
-        )}
-        {isOwner && <button className="btn" onClick={onEdit} aria-label="Edit impian">✏️</button>}
-        {isOwner && <button className="btn" onClick={onDelete} aria-label="Hapus impian">🗑</button>}
-      </footer>
+      </div>
     </article>
   );
 }
