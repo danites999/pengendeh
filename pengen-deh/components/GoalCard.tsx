@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Goal } from "@/types";
 import { calcNeeds, fmtDate, isDone, progressPct, remaining, savedAmount, todayISO, totalTarget } from "@/lib/calculator";
 import { CATEGORIES } from "@/lib/categories";
+import { openAppleOrDeviceCalendarICS, openGoogleCalendarReminder } from "@/lib/deviceCalendar";
 import { Rp } from "./Privacy";
 
 interface Props {
@@ -62,6 +63,7 @@ export default function GoalCard({
   onLeaveGroup,
 }: Props) {
   const [showHistory, setShowHistory] = useState(false);
+  const [showCalPicker, setShowCalPicker] = useState(false);
 
   const cat = CATEGORIES.find((c) => c.id === goal.category) ?? CATEGORIES[CATEGORIES.length - 1];
   const target = totalTarget(goal);
@@ -300,6 +302,17 @@ export default function GoalCard({
             + Nabung
           </button>
 
+          {!done && (
+            <button
+              type="button"
+              className="btn !py-2 text-xs sm:text-sm"
+              onClick={() => setShowCalPicker((v) => !v)}
+              title="Pasang pengingat di kalender HP (iPhone / Android)"
+            >
+              📅 Pengingat HP
+            </button>
+          )}
+
           {done && onPurchase && isOwner && (
             <button type="button" className="btn bg-mint !py-2 text-xs !text-[#16132e] sm:text-sm" onClick={onPurchase}>
               🛍️ Tandai Dibeli
@@ -307,7 +320,41 @@ export default function GoalCard({
           )}
         </div>
 
-        {isOwner ? (
+        {/* Pilihan Kalender iPhone & Android */}
+        {showCalPicker && !done && (
+          <div className="space-y-2 rounded-xl border-2 border-line bg-bg p-2.5 text-xs">
+            <div className="flex items-center justify-between font-bold">
+              <span>Pilih Kalender HP:</span>
+              <button type="button" onClick={() => setShowCalPicker(false)} className="text-muted hover:text-ink">
+                ✕
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  openAppleOrDeviceCalendarICS(goal, currentUserId);
+                  setShowCalPicker(false);
+                }}
+                className="btn justify-center !py-1.5 text-[11px]"
+              >
+                🍎 iPhone (Apple)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  openGoogleCalendarReminder(goal, currentUserId);
+                  setShowCalPicker(false);
+                }}
+                className="btn justify-center !py-1.5 text-[11px]"
+              >
+                📆 Android (Google)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isOwner && (
           <div className="flex flex-wrap items-center gap-2">
             {isGroup && onInvite && (
               <button type="button" className="btn flex-1 !py-1.5 text-xs" onClick={onInvite}>
@@ -325,19 +372,18 @@ export default function GoalCard({
               🗑️ Hapus
             </button>
           </div>
-        ) : (
-          isGroup &&
-          onLeaveGroup && (
-            <div className="flex items-center">
-              <button
-                type="button"
-                className="btn w-full !py-1.5 text-xs hover:!bg-pink hover:!text-white"
-                onClick={onLeaveGroup}
-              >
-                🚪 Keluar dari Grup
-              </button>
-            </div>
-          )
+        )}
+
+        {!isOwner && isGroup && onLeaveGroup && (
+          <div className="flex items-center">
+            <button
+              type="button"
+              className="btn w-full !py-1.5 text-xs hover:!bg-pink hover:!text-white"
+              onClick={onLeaveGroup}
+            >
+              🚪 Keluar dari Grup
+            </button>
+          </div>
         )}
       </div>
     </article>
