@@ -26,6 +26,8 @@ export interface Deposit {
   contributorId?: string;
   contributorName?: string;
   recordedByName?: string;
+  method?: string;
+  verified?: boolean;
 }
 
 export interface UserProfile {
@@ -45,6 +47,21 @@ export interface GoalMember {
   created_at: string;
   profile?: UserProfile;
   inviter?: UserProfile;
+  goal?: {
+    id: string;
+    title: string;
+  };
+}
+
+export interface GoalNudge {
+  id: string;
+  goal_id: string;
+  from_user_id: string;
+  to_user_id: string;
+  message?: string;
+  is_read: boolean;
+  created_at: string;
+  sender?: UserProfile;
   goal?: {
     id: string;
     title: string;
@@ -72,7 +89,7 @@ export interface Goal {
   ownerName?: string;
   members?: GoalMember[];
   splitMode?: SplitMode;
-  customSplits?: Record<string, number>; // userId -> persentase (0 - 100)
+  customSplits?: Record<string, number>;
 }
 
 export interface AppData {
