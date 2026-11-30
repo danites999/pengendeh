@@ -55,7 +55,6 @@ export default function AppShell({ username, onLogout }: { username?: string; on
   const [syncError, setSyncError] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
 
-  // Pull-to-refresh touch tracking untuk homescreen PWA
   const pullStartY = useRef<number | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
 
@@ -349,7 +348,6 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     }
   }
 
-  // Handler gestur tarik ke bawah (Pull-to-Refresh) untuk mode homescreen PWA
   function handleTouchStart(e: React.TouchEvent) {
     if (window.scrollY === 0 && !refreshing) {
       pullStartY.current = e.touches[0].clientY;
@@ -436,7 +434,6 @@ export default function AppShell({ username, onLogout }: { username?: string; on
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
       >
-        {/* Indikator Pull-to-Refresh untuk Homescreen PWA */}
         {(pullDistance > 15 || refreshing) && (
           <div className="mb-3 flex items-center justify-center">
             <span className="rounded-full border-2 border-line bg-mango px-3 py-1 text-xs font-extrabold text-[#16132e]">
@@ -465,11 +462,13 @@ export default function AppShell({ username, onLogout }: { username?: string; on
             {currentUser && (
               <NotificationBell
                 currentUserId={currentUser.id}
+                goals={allCombinedGoals}
                 onAccepted={() => {
                   void refreshGroupGoals(currentUser.id);
                   setWishScope("group");
                   flash("Berhasil bergabung ke Wishlist Grup! 🎉");
                 }}
+                onQuickDeposit={(goal) => setDepositFor(goal)}
               />
             )}
             <button className="btn" onClick={toggleHidden} aria-pressed={hidden} title="Sembunyikan/tampilkan nominal">
