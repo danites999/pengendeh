@@ -5,16 +5,22 @@ export const groupRepository = {
   async getCurrentUser(): Promise<UserProfile | null> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return null;
+
+    const fallbackName = user.user_metadata?.full_name || user.email?.split("@")[0] || "User";
+
+    // Pastikan user selalu terdaftar di tabel profiles (mencegah error foreign key)
+    await supabase.from("profiles").upsert(
+      { id: user.id, email: user.email ?? "", full_name: fallbackName },
+      { onConflict: "id" }
+    );
+
     const { data } = await supabase
       .from("profiles")
       .select("id, email, full_name")
       .eq("id", user.id)
       .single();
-    return data ?? {
-      id: user.id,
-      email: user.email ?? "",
-      full_name: user.user_metadata?.full_name || user.email?.split("@")[0] || "User",
-    };
+
+    return data ?? { id: user.id, email: user.email ?? "", full_name: fallbackName };
   },
 
   async findUserByEmail(email: string): Promise<UserProfile | null> {
@@ -39,7 +45,6 @@ export const groupRepository = {
       extra_cost: goal.extras.reduce((s, x) => s + x.amount, 0),
       target_date: goal.targetDate,
       type: "group",
-      // Simpan metadata lengkap aplikasi (extras, frequency, startDate, dll)
       note_meta: JSON.stringify({
         extras: goal.extras,
         startDate: goal.startDate,
@@ -48,28 +53,30 @@ export const groupRepository = {
         purchasedAt: goal.purchasedAt,
       }),
     });
-    if (error) throw error;
+    if (error) throw new Error(error.message || error.details || JSON.stringify(error));
   },
 
   async deleteGroupGoal(goalId: string) {
     const { error } = await supabase.from("goals").delete().eq("id", goalId);
-    if (error) throw error;
+    if (error) throw new Error(error.message);
   },
 
   async loadGroupGoals(userId: string): Promise<Goal[]> {
-    // 1. Ambil goal grup buatan sendiri
-    const { data: owned } = await supabase
+    const { data: owned, error: errOwned } = await supabase
       .from("goals")
       .select("*, owner:profiles!goals_user_id_fkey(id, email, full_name)")
       .eq("user_id", userId)
       .eq("type", "group");
 
-    // 2. Ambil goal grup tempat user bergabung (accepted)
-    const { data: joinedRows } = await supabase
+    if (errOwned) throw new Error(errOwned.message);
+
+    const { data: joinedRows, error: errJoined } = await supabase
       .from("goal_members")
       .select("goal:goals(*, owner:profiles!goals_user_id_fkey(id, email, full_name))")
       .eq("user_id", userId)
       .eq("status", "accepted");
+
+    if (errJoined) throw new Error(errJoined.message);
 
     const joined = (joinedRows ?? [])
       .map((r: any) => r.goal)
@@ -144,7 +151,7 @@ export const groupRepository = {
     });
     if (error) {
       if (error.code === "23505") throw new Error("User ini sudah pernah diajak ke wishlist grup ini.");
-      throw error;
+      throw new Error(error.message);
     }
   },
 
@@ -159,7 +166,7 @@ export const groupRepository = {
       .eq("user_id", userId)
       .eq("status", "pending")
       .order("created_at", { ascending: false });
-    if (error) throw error;
+    if (error) throw new Error(error.message);
     return (data as unknown as GoalMember[]) ?? [];
   },
 
@@ -168,7 +175,7 @@ export const groupRepository = {
       .from("goal_members")
       .update({ status: decision })
       .eq("id", memberId);
-    if (error) throw error;
+    if (error) throw new Error(error.message);
   },
 
   async addGroupDeposit(params: {
@@ -185,11 +192,11 @@ export const groupRepository = {
       contributor_id: params.contributorId,
       recorded_by: params.recordedBy,
     });
-    if (error) throw error;
+    if (error) throw new Error(error.message);
   },
 
   async removeGroupDeposit(depositId: string) {
     const { error } = await supabase.from("deposits").delete().eq("id", depositId);
-    if (error) throw error;
+    if (error) throw new Error(error.message);
   },
 };
