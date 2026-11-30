@@ -96,6 +96,8 @@ export const groupRepository = {
         initialBalance: goal.initialBalance,
         frequency: goal.frequency,
         purchasedAt: goal.purchasedAt,
+        splitMode: goal.splitMode ?? "equal",
+        customSplits: goal.customSplits ?? {},
       }),
     });
     if (error) throw formatSupabaseError(error);
@@ -225,6 +227,8 @@ export const groupRepository = {
         ownerId: row.user_id,
         ownerName: ownerProf?.username || ownerProf?.full_name || "Pembuat Grup",
         members,
+        splitMode: meta.splitMode ?? "equal",
+        customSplits: meta.customSplits ?? {},
       };
     });
   },
