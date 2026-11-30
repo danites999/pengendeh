@@ -1,4 +1,12 @@
-export type Category = "elektronik" | "liburan" | "kendaraan" | "hobi" | "rumah" | "darurat" | "pendidikan" | "fashion" | "lainnya";
+export type Category =
+  | "traveling"
+  | "gadget"
+  | "konser"
+  | "kendaraan"
+  | "darurat"
+  | "hobi"
+  | "lainnya";
+
 export type Frequency = "harian" | "mingguan" | "bulanan";
 export type GoalType = "personal" | "group";
 export type InviteStatus = "pending" | "accepted" | "declined";
@@ -57,7 +65,6 @@ export interface Goal {
   productUrl?: string;
   imageUrl?: string;
   isSample?: boolean;
-  // Field baru untuk Wishlist Grup
   type?: GoalType;
   ownerId?: string;
   ownerName?: string;
