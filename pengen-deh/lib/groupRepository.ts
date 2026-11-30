@@ -13,42 +13,64 @@ export const groupRepository = {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return null;
 
-    const fallbackName = user.user_metadata?.full_name || user.email?.split("@")[0] || "User";
+    const rawUsername = (
+      user.user_metadata?.username ||
+      user.user_metadata?.full_name ||
+      user.email?.split("@")[0] ||
+      "user"
+    ).trim().toLowerCase();
 
-    // Pastikan user selalu terdaftar di tabel profiles (mencegah error foreign key)
+    const fallbackName = user.user_metadata?.full_name || rawUsername;
+
     await supabase.from("profiles").upsert(
-      { id: user.id, email: user.email ?? "", full_name: fallbackName },
+      {
+        id: user.id,
+        email: user.email ?? "",
+        full_name: fallbackName,
+        username: rawUsername,
+      },
       { onConflict: "id" }
     );
 
     const { data } = await supabase
       .from("profiles")
-      .select("id, email, full_name")
+      .select("id, email, full_name, username")
       .eq("id", user.id)
       .single();
 
-    return data ?? { id: user.id, email: user.email ?? "", full_name: fallbackName };
+    return data ?? { id: user.id, email: user.email ?? "", full_name: fallbackName, username: rawUsername };
   },
 
-  async findUserByEmail(email: string): Promise<UserProfile | null> {
+  async findUserByUsername(username: string): Promise<UserProfile | null> {
+    const clean = username.trim().replace(/^@/, "");
+    if (!clean) return null;
+
     const { data, error } = await supabase
       .from("profiles")
-      .select("id, email, full_name")
-      .ilike("email", email.trim())
+      .select("id, email, full_name, username")
+      .ilike("username", clean)
       .single();
+
     if (error || !data) return null;
     return data;
   },
 
   async saveGroupGoal(goal: Goal, ownerId: string) {
-    // Pastikan profil owner ada sebelum insert ke goals
     const { data: { user } } = await supabase.auth.getUser();
     if (user && user.id === ownerId) {
+      const uname = (
+        user.user_metadata?.username ||
+        user.user_metadata?.full_name ||
+        user.email?.split("@")[0] ||
+        "user"
+      ).trim().toLowerCase();
+
       await supabase.from("profiles").upsert(
         {
           id: user.id,
           email: user.email ?? "",
-          full_name: user.user_metadata?.full_name || user.email?.split("@")[0] || "User",
+          full_name: user.user_metadata?.full_name || uname,
+          username: uname,
         },
         { onConflict: "id" }
       );
@@ -84,7 +106,7 @@ export const groupRepository = {
   async loadGroupGoals(userId: string): Promise<Goal[]> {
     const { data: owned, error: errOwned } = await supabase
       .from("goals")
-      .select("*, owner:profiles!goals_user_id_fkey(id, email, full_name)")
+      .select("*, owner:profiles!goals_user_id_fkey(id, email, full_name, username)")
       .eq("user_id", userId)
       .eq("type", "group");
 
@@ -92,7 +114,7 @@ export const groupRepository = {
 
     const { data: joinedRows, error: errJoined } = await supabase
       .from("goal_members")
-      .select("goal:goals(*, owner:profiles!goals_user_id_fkey(id, email, full_name))")
+      .select("goal:goals(*, owner:profiles!goals_user_id_fkey(id, email, full_name, username))")
       .eq("user_id", userId)
       .eq("status", "accepted");
 
@@ -111,14 +133,14 @@ export const groupRepository = {
           .from("deposits")
           .select(`
             id, amount, note, created_at, contributor_id,
-            contributor:profiles!deposits_contributor_id_fkey(full_name, email),
-            recorder:profiles!deposits_recorded_by_fkey(full_name, email)
+            contributor:profiles!deposits_contributor_id_fkey(full_name, username, email),
+            recorder:profiles!deposits_recorded_by_fkey(full_name, username, email)
           `)
           .eq("goal_id", row.id)
           .order("created_at", { ascending: true }),
         supabase
           .from("goal_members")
-          .select("*, profile:profiles!goal_members_user_id_fkey(id, email, full_name)")
+          .select("*, profile:profiles!goal_members_user_id_fkey(id, email, full_name, username)")
           .eq("goal_id", row.id),
       ]);
 
@@ -132,8 +154,8 @@ export const groupRepository = {
         amount: Number(d.amount),
         date: d.note || d.created_at?.slice(0, 10),
         contributorId: d.contributor_id,
-        contributorName: d.contributor?.full_name || d.contributor?.email || "Anggota",
-        recordedByName: d.recorder?.full_name || d.recorder?.email,
+        contributorName: d.contributor?.username || d.contributor?.full_name || "Anggota",
+        recordedByName: d.recorder?.username || d.recorder?.full_name,
       }));
 
       result.push({
@@ -153,7 +175,7 @@ export const groupRepository = {
         imageUrl: row.image_url ?? undefined,
         type: "group",
         ownerId: row.user_id,
-        ownerName: row.owner?.full_name || row.owner?.email || "Pembuat Grup",
+        ownerName: row.owner?.username || row.owner?.full_name || "Pembuat Grup",
         members: (mems as unknown as GoalMember[]) ?? [],
       });
     }
@@ -170,7 +192,7 @@ export const groupRepository = {
       status: "pending",
     });
     if (error) {
-      if (error.code === "23505") throw new Error("User ini sudah pernah diajak ke wishlist grup ini.");
+      if (error.code === "23505") throw new Error("Username ini sudah pernah diajak ke wishlist grup ini.");
       throw formatSupabaseError(error);
     }
   },
@@ -181,7 +203,7 @@ export const groupRepository = {
       .select(`
         *,
         goal:goals(id, title),
-        inviter:profiles!goal_members_invited_by_fkey(id, email, full_name)
+        inviter:profiles!goal_members_invited_by_fkey(id, email, full_name, username)
       `)
       .eq("user_id", userId)
       .eq("status", "pending")
