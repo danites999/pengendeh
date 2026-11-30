@@ -71,7 +71,7 @@ export default function AppShell({ username, onLogout }: { username?: string; on
       const grp = await groupRepository.loadGroupGoals(userId);
       setGroupGoals(grp);
     } catch (e) {
-      console.error("Gagal memuat wishlist grup:", e);
+      setSyncError(`Gagal memuat wishlist grup: ${errText(e)}`);
     }
   }, []);
 
@@ -107,7 +107,6 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     void loadAll();
   }, [loadAll]);
 
-  // Realtime sync saat anggota grup lain menambah setoran
   useEffect(() => {
     if (!currentUser) return;
     const ch = supabase
@@ -152,10 +151,21 @@ export default function AppShell({ username, onLogout }: { username?: string; on
       }
       try {
         await groupRepository.saveGroupGoal(g, currentUser.id);
-        await refreshGroupGoals(currentUser.id);
+        const optimistic: Goal = {
+          ...g,
+          ownerId: g.ownerId ?? currentUser.id,
+          ownerName: g.ownerName ?? (currentUser.username || currentUser.full_name),
+          members: g.members ?? [],
+        };
+        setGroupGoals((prev) =>
+          prev.some((x) => x.id === optimistic.id)
+            ? prev.map((x) => (x.id === optimistic.id ? optimistic : x))
+            : [optimistic, ...prev]
+        );
         setWishScope("group");
         setForm(null);
         flash("Wishlist Grup tersimpan 🎉");
+        await refreshGroupGoals(currentUser.id);
       } catch (e) {
         alert(`Gagal menyimpan wishlist grup: ${errText(e)}`);
       }
@@ -401,7 +411,7 @@ export default function AppShell({ username, onLogout }: { username?: string; on
 
         {syncError && (
           <div role="alert" className="card mb-4 bg-pink p-3 text-sm font-bold text-white">
-            Data belum tersimpan ke server: {syncError}
+            {syncError}
           </div>
         )}
 
@@ -532,7 +542,7 @@ export default function AppShell({ username, onLogout }: { username?: string; on
                 <div className="card p-6 text-center">
                   {wishScope === "group"
                     ? currentUser
-                      ? "Belum ada wishlist grup. Buat baru atau tunggu ajakan dari temanmu di ikon lonceng 🔔."
+                      ? "Belum ada wishlist grup. Klik '+ Buat Wishlist Grup' atau cek ajakan teman di ikon lonceng 🔔."
                       : "Login dengan akunmu untuk membuat atau bergabung ke Wishlist Grup."
                     : "Belum ada impian aktif. Ketik keinginanmu di atas untuk mulai."}
                 </div>
@@ -644,7 +654,7 @@ export default function AppShell({ username, onLogout }: { username?: string; on
         <DepositModal
           goal={depositFor}
           currentUserId={currentUser?.id}
-          currentUserName={currentUser?.full_name || name}
+          currentUserName={currentUser?.username || currentUser?.full_name || name}
           onSave={(d) => void addDeposit(depositFor, d)}
           onClose={() => setDepositFor(null)}
         />
