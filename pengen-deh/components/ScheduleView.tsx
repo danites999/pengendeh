@@ -7,7 +7,8 @@ import { Rp } from "./Privacy";
 
 interface Props {
   goals: Goal[];
-  onToggle: (goalId: string, item: ScheduleItem) => void;
+  currentUserId?: string;
+  onToggle: (goal: Goal, item: ScheduleItem) => void;
 }
 
 interface CalendarEntry {
@@ -55,17 +56,17 @@ function addStep(iso: string, freq: Goal["frequency"], step: number): string {
   return toISO(base.getFullYear(), base.getMonth(), base.getDate());
 }
 
-function getGoalPeriodAmount(g: Goal, fromISO: string): number {
-  if (g.type === "group" && g.ownerId) {
+function getGoalUserPeriodAmount(g: Goal, currentUserId: string | undefined, fromISO: string): number {
+  if (g.type === "group" && currentUserId) {
     const accepted = (g.members ?? []).filter((m) => m.status === "accepted" && m.user_id !== g.ownerId);
     const totalPeople = 1 + accepted.length;
     const sharePct =
-      g.splitMode === "custom" && g.customSplits && typeof g.customSplits[g.ownerId] === "number"
-        ? g.customSplits[g.ownerId]
+      g.splitMode === "custom" && g.customSplits && typeof g.customSplits[currentUserId] === "number"
+        ? g.customSplits[currentUserId]
         : 100 / Math.max(1, totalPeople);
     const targetShare = Math.round(totalTarget(g) * (sharePct / 100));
     const savedShare = g.deposits
-      .filter((d) => d.contributorId === g.ownerId || !d.contributorId)
+      .filter((d) => d.contributorId === currentUserId || (!d.contributorId && currentUserId === g.ownerId))
       .reduce((s, d) => s + d.amount, 0);
     const remShare = Math.max(0, targetShare - savedShare);
     const needs = calcNeeds(remShare, fromISO, g.targetDate);
@@ -76,12 +77,12 @@ function getGoalPeriodAmount(g: Goal, fromISO: string): number {
   return g.frequency === "harian" ? needs.perDay : g.frequency === "mingguan" ? needs.perWeek : needs.perMonth;
 }
 
-export default function ScheduleView({ goals, onToggle }: Props) {
+export default function ScheduleView({ goals, currentUserId, onToggle }: Props) {
   const today = todayISO();
   const [todayY, todayM] = today.split("-").map(Number);
 
   const [viewYear, setViewYear] = useState<number>(todayY || 2026);
-  const [viewMonth, setViewMonth] = useState<number>((todayM || 1) - 1); // 0 - 11
+  const [viewMonth, setViewMonth] = useState<number>((todayM || 1) - 1);
   const [selectedDate, setSelectedDate] = useState<string>(today);
   const [selectedGoalId, setSelectedGoalId] = useState<string>("all");
 
@@ -90,22 +91,27 @@ export default function ScheduleView({ goals, onToggle }: Props) {
     [goals, selectedGoalId]
   );
 
-  // Petakan semua jadwal nabung per tanggal (YYYY-MM-DD -> CalendarEntry[])
   const entriesByDate = useMemo(() => {
     const map = new Map<string, CalendarEntry[]>();
 
     for (const g of filteredGoals) {
       const from = g.startDate > today ? g.startDate : today;
-      const amount = getGoalPeriodAmount(g, from);
+      const amount = getGoalUserPeriodAmount(g, currentUserId, from);
       const start = g.startDate || today;
       const end = g.targetDate || start;
 
-      // Maksimal 400 langkah agar aman untuk jadwal harian hingga > 1 tahun
       for (let i = 0; i < 400; i++) {
         const date = addStep(start, g.frequency, i);
         if (date > end) break;
 
-        const done = g.deposits.some((d) => d.scheduleDate === date || d.date === date);
+        const done = g.deposits.some((d) => {
+          const sameDate = d.scheduleDate === date || d.date === date;
+          if (!sameDate) return false;
+          if (g.type === "group" && currentUserId) {
+            return d.contributorId === currentUserId || (!d.contributorId && g.ownerId === currentUserId);
+          }
+          return true;
+        });
         const missed = date < today && !done;
 
         const list = map.get(date) ?? [];
@@ -118,11 +124,10 @@ export default function ScheduleView({ goals, onToggle }: Props) {
     }
 
     return map;
-  }, [filteredGoals, today]);
+  }, [filteredGoals, currentUserId, today]);
 
-  // Susun kotak hari untuk bulan yang sedang dilihat
   const calendarCells = useMemo(() => {
-    const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay(); // 0 (Min) - 6 (Sab)
+    const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
 
     const cells: { iso: string | null; day: number | null }[] = [];
@@ -138,23 +143,20 @@ export default function ScheduleView({ goals, onToggle }: Props) {
     return cells;
   }, [viewYear, viewMonth]);
 
-  // Ringkasan total jadwal pada bulan yang sedang tampil
   const monthSummary = useMemo(() => {
     const prefix = `${viewYear}-${String(viewMonth + 1).padStart(2, "0")}-`;
     let totalDue = 0;
     let totalPaid = 0;
-    let count = 0;
 
     entriesByDate.forEach((entries, date) => {
       if (!date.startsWith(prefix)) return;
       for (const e of entries) {
-        count += 1;
         totalDue += e.item.amount;
         if (e.item.done) totalPaid += e.item.amount;
       }
     });
 
-    return { totalDue, totalPaid, remainingDue: Math.max(0, totalDue - totalPaid), count };
+    return { totalDue, totalPaid, remainingDue: Math.max(0, totalDue - totalPaid) };
   }, [entriesByDate, viewYear, viewMonth]);
 
   function prevMonth() {
@@ -194,7 +196,6 @@ export default function ScheduleView({ goals, onToggle }: Props) {
 
   return (
     <div className="space-y-4">
-      {/* Header & Filter */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-2xl font-extrabold">🗓️ Kalender Nabung</h2>
         <select
@@ -206,6 +207,7 @@ export default function ScheduleView({ goals, onToggle }: Props) {
           <option value="all">Semua Impian ({goals.length})</option>
           {goals.map((g) => (
             <option key={g.id} value={g.id}>
+              {g.type === "group" ? "👥 " : ""}
               {g.title}
             </option>
           ))}
@@ -236,7 +238,6 @@ export default function ScheduleView({ goals, onToggle }: Props) {
 
       {/* Kalender Grid */}
       <div className="card overflow-hidden p-0">
-        {/* Navigasi Bulan */}
         <div className="flex items-center justify-between border-b-2 border-line bg-mango px-3 py-3 text-[#16132e] sm:px-5">
           <button
             type="button"
@@ -270,19 +271,14 @@ export default function ScheduleView({ goals, onToggle }: Props) {
           </button>
         </div>
 
-        {/* Nama Hari */}
         <div className="grid grid-cols-7 border-b-2 border-line bg-bg text-center text-xs font-extrabold">
           {DAY_NAMES.map((day, i) => (
-            <div
-              key={day}
-              className={`py-2 ${i === 0 ? "text-pink" : "text-ink"}`}
-            >
+            <div key={day} className={`py-2 ${i === 0 ? "text-pink" : "text-ink"}`}>
               {day}
             </div>
           ))}
         </div>
 
-        {/* Kotak Tanggal */}
         <div className="grid grid-cols-7 divide-x divide-y divide-line bg-surface">
           {calendarCells.map((cell, idx) => {
             if (!cell.iso || !cell.day) {
@@ -300,12 +296,9 @@ export default function ScheduleView({ goals, onToggle }: Props) {
                 type="button"
                 onClick={() => setSelectedDate(cell.iso!)}
                 className={`flex min-h-[76px] flex-col items-stretch justify-start p-1 text-left transition sm:min-h-[104px] sm:p-1.5 ${
-                  isSelected
-                    ? "bg-mango/25 ring-2 ring-inset ring-ink"
-                    : "hover:bg-mango/10"
+                  isSelected ? "bg-mango/25 ring-2 ring-inset ring-ink" : "hover:bg-mango/10"
                 }`}
               >
-                {/* Angka Tanggal */}
                 <div className="mb-1 flex items-center justify-between">
                   <span
                     className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-extrabold ${
@@ -319,13 +312,10 @@ export default function ScheduleView({ goals, onToggle }: Props) {
                     {cell.day}
                   </span>
                   {entries.length > 0 && (
-                    <span className="hidden text-[10px] font-bold text-muted sm:inline">
-                      {entries.length}x
-                    </span>
+                    <span className="hidden text-[10px] font-bold text-muted sm:inline">{entries.length}x</span>
                   )}
                 </div>
 
-                {/* Daftar Pengingat di Dalam Kotak Tanggal */}
                 <div className="space-y-1">
                   {entries.slice(0, 2).map(({ goal, item }) => {
                     const cat = CATEGORIES.find((c) => c.id === goal.category);
@@ -342,7 +332,7 @@ export default function ScheduleView({ goals, onToggle }: Props) {
                         title={`${goal.title}: ${item.amount}`}
                       >
                         <div>
-                          {cat?.emoji} {goal.title}
+                          {goal.type === "group" ? "👥" : cat?.emoji} {goal.title}
                         </div>
                         <div className="truncate font-mono text-[9px] font-bold sm:text-[10px]">
                           <Rp value={item.amount} />
@@ -352,9 +342,7 @@ export default function ScheduleView({ goals, onToggle }: Props) {
                   })}
 
                   {entries.length > 2 && (
-                    <div className="px-1 text-[10px] font-extrabold text-muted">
-                      +{entries.length - 2} lagi
-                    </div>
+                    <div className="px-1 text-[10px] font-extrabold text-muted">+{entries.length - 2} lagi</div>
                   )}
                 </div>
               </button>
@@ -362,7 +350,6 @@ export default function ScheduleView({ goals, onToggle }: Props) {
           })}
         </div>
 
-        {/* Legenda Warna */}
         <div className="flex flex-wrap items-center gap-3 border-t-2 border-line bg-bg px-4 py-2 text-[11px] font-bold">
           <span className="inline-flex items-center gap-1">
             <span className="h-3 w-3 rounded border border-line bg-mango" /> Jadwal Nabung
@@ -376,7 +363,7 @@ export default function ScheduleView({ goals, onToggle }: Props) {
         </div>
       </div>
 
-      {/* Panel Detail Tanggal yang Dipilih */}
+      {/* Panel Detail Tanggal */}
       <section className="card space-y-3 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-dashed border-line pb-2.5">
           <div>
@@ -417,7 +404,7 @@ export default function ScheduleView({ goals, onToggle }: Props) {
                       </span>
                       {goal.type === "group" && (
                         <span className="rounded-full border border-line bg-mint px-2 py-0.5 text-[10px] font-extrabold text-[#16132e]">
-                          👥 Grup
+                          👥 Grup (Porsimu)
                         </span>
                       )}
                       {item.missed && (
@@ -433,7 +420,7 @@ export default function ScheduleView({ goals, onToggle }: Props) {
 
                   <button
                     type="button"
-                    onClick={() => onToggle(goal.id, item)}
+                    onClick={() => onToggle(goal, item)}
                     className={`btn !py-1.5 text-xs ${item.done ? "bg-mint !text-[#16132e]" : "btn-primary"}`}
                   >
                     {item.done ? "✅ Sudah Setor" : "+ Tandai Setor"}
