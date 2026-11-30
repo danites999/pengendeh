@@ -31,6 +31,7 @@ export interface UserProfile {
   id: string;
   email: string;
   full_name: string;
+  username?: string;
 }
 
 export interface GoalMember {
