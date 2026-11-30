@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import type { Category, CostItem, Frequency, Goal } from "@/types";
+import type { Category, CostItem, Frequency, Goal, GoalType } from "@/types";
 import { CATEGORIES, SUGGESTIONS } from "@/lib/categories";
 import { calcNeeds, estimateDate, fmtDate, normalizeImageUrl, normalizeUrl, todayISO, uid } from "@/lib/calculator";
 import { fetchProductImage } from "@/lib/linkPreview";
@@ -8,14 +8,16 @@ import { Field, Modal, NumInput } from "./ui";
 import { Rp } from "./Privacy";
 
 interface Props {
-  goal?: Goal; // ada = mode edit
-  preset?: { category: Category; title: string };
+  goal?: Goal;
+  preset?: { category: Category; title: string; type?: GoalType };
+  canUseGroup?: boolean;
   onSave: (g: Goal) => void;
   onClose: () => void;
 }
 const UNIT: Record<Frequency, string> = { harian: "hari", mingguan: "minggu", bulanan: "bulan" };
 
-export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
+export default function GoalForm({ goal, preset, canUseGroup = true, onSave, onClose }: Props) {
+  const [goalType, setGoalType] = useState<GoalType>(goal?.type ?? preset?.type ?? "personal");
   const [title, setTitle] = useState(goal?.title ?? preset?.title ?? "");
   const [category, setCategory] = useState<Category>(goal?.category ?? preset?.category ?? "lainnya");
   const [main, setMain] = useState(goal?.mainAmount ?? 0);
@@ -24,7 +26,7 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
   const [target, setTarget] = useState(goal?.targetDate ?? "");
   const [initialBal, setInitialBal] = useState(goal?.initialBalance ?? 0);
   const [freq, setFreq] = useState<Frequency>(goal?.frequency ?? "bulanan");
-  const [custom, setCustom] = useState<number | null>(null); // nominal setoran yang diketik manual
+  const [custom, setCustom] = useState<number | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [productUrl, setProductUrl] = useState(goal?.productUrl ?? "");
   const [imageUrl, setImageUrl] = useState(goal?.imageUrl ?? "");
@@ -50,11 +52,9 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
   const perFreq = needs ? (freq === "harian" ? needs.perDay : freq === "mingguan" ? needs.perWeek : needs.perMonth) : 0;
   const shown = custom ?? perFreq;
 
-  // Simulasi dua arah: ubah nominal -> tanggal menyesuaikan; ubah tanggal -> nominal menyesuaikan.
   const changeAmount = (v: number) => { setCustom(v); const d = estimateDate(need, v, freq, start); if (d) setTarget(d); };
   const changeTarget = (v: string) => { setTarget(v); setCustom(null); };
   const changeFreq = (f: Frequency) => { setFreq(f); setCustom(null); };
-
   const setExtra = (id: string, patch: Partial<CostItem>) => setExtras((xs) => xs.map((x) => (x.id === id ? { ...x, ...patch } : x)));
 
   function submit() {
@@ -74,16 +74,52 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
     setErrors(e);
     if (Object.keys(e).length) return;
     onSave({
-      id: goal?.id ?? uid(), title: title.trim(), category, mainAmount: main, extras: extras.map((x) => ({ ...x, label: x.label.trim() })),
-      startDate: start, targetDate: target, initialBalance: initialBal, frequency: freq,
-      deposits: goal?.deposits ?? [], createdAt: goal?.createdAt ?? new Date().toISOString(), purchasedAt: goal?.purchasedAt,
-      productUrl: normalizeUrl(productUrl) ?? undefined, imageUrl: normalizeImageUrl(imageUrl) ?? undefined,
+      id: goal?.id ?? crypto.randomUUID(),
+      title: title.trim(),
+      category,
+      mainAmount: main,
+      extras: extras.map((x) => ({ ...x, label: x.label.trim() })),
+      startDate: start,
+      targetDate: target,
+      initialBalance: initialBal,
+      frequency: freq,
+      deposits: goal?.deposits ?? [],
+      createdAt: goal?.createdAt ?? new Date().toISOString(),
+      purchasedAt: goal?.purchasedAt,
+      productUrl: normalizeUrl(productUrl) ?? undefined,
+      imageUrl: normalizeImageUrl(imageUrl) ?? undefined,
+      type: goalType,
+      ownerId: goal?.ownerId,
+      ownerName: goal?.ownerName,
+      members: goal?.members,
     });
   }
 
   return (
     <Modal title={goal ? "Edit Impian" : "Impian Baru"} onClose={onClose}>
       <div className="space-y-5">
+        {!goal && canUseGroup && (
+          <div>
+            <div className="mb-2 text-sm font-bold">Jenis Wishlist</div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setGoalType("personal")}
+                className={`pill justify-center !py-2.5 ${goalType === "personal" ? "!bg-ink !text-bg" : ""}`}
+              >
+                👤 Wishlist Pribadi
+              </button>
+              <button
+                type="button"
+                onClick={() => setGoalType("group")}
+                className={`pill justify-center !py-2.5 ${goalType === "group" ? "!bg-mint !text-[#16132e]" : ""}`}
+              >
+                👥 Wishlist Grup (Bareng)
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap gap-2">
           {CATEGORIES.map((c) => (
             <button key={c.id} type="button" className="pill" aria-pressed={category === c.id} onClick={() => setCategory(c.id)}>
@@ -93,9 +129,9 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
         </div>
 
         <Field label="Kamu pengen apa?" error={errors.title}>
-          <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Mis. Nonton Konser Coldplay di Singapura" />
+          <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Mis. Liburan Bareng ke Bali / Kado Nikahan" />
         </Field>
-        <Field label="Nominal utama (mis. harga tiket)" error={errors.main}>
+        <Field label="Nominal utama" error={errors.main}>
           <NumInput value={main} onChange={setMain} />
         </Field>
 
