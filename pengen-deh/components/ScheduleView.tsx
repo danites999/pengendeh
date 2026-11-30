@@ -1,149 +1,180 @@
 "use client";
-import { useContext, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { Goal } from "@/types";
-import { ScheduleItem, addMonths, buildSchedule, fmtDate, monthStart, parseISO, shortRp, todayISO } from "@/lib/calculator";
-import { buildIcs } from "@/lib/ics";
-import { PrivacyContext, Rp } from "./Privacy";
+import { ScheduleItem, calcNeeds, fmtDate, remaining, todayISO } from "@/lib/calculator";
+import { openAppleOrDeviceCalendarICS, openGoogleCalendarReminder } from "@/lib/deviceCalendar";
+import { Rp } from "./Privacy";
 
-const DOW = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
-const UNIT = { harian: "hari", mingguan: "minggu", bulanan: "bulan" } as const;
+interface Props {
+  goals: Goal[];
+  onToggle: (goalId: string, item: ScheduleItem) => void;
+}
 
-export default function ScheduleView({ goals, onToggle }: { goals: Goal[]; onToggle: (goalId: string, item: ScheduleItem) => void }) {
-  const hide = useContext(PrivacyContext);
-  const clamp = (g?: Goal) => { const t = todayISO(); return !g ? t : t < g.startDate ? g.startDate : t > g.targetDate ? g.targetDate : t; };
-  const [id, setId] = useState(goals[0]?.id ?? "");
-  const goal = goals.find((g) => g.id === id) ?? goals[0];
-  const [month, setMonth] = useState(() => monthStart(clamp(goals[0])));
-  const sched = useMemo(() => (goal ? buildSchedule(goal) : null), [goal]);
-  const [time, setTime] = useState("08:00");
-  const [dayBefore, setDayBefore] = useState(false);
-  const [scope, setScope] = useState<"one" | "all">("one");
-  const [note, setNote] = useState("");
+function addStep(iso: string, freq: Goal["frequency"], step: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const base = new Date(y, (m || 1) - 1, d || 1);
 
-  if (!goal || !sched) return <div className="card p-6 text-center">Belum ada impian aktif. Tambahkan dulu di tab Semua Impian, nanti jadwal nabungnya muncul di sini.</div>;
+  if (freq === "harian") {
+    base.setDate(base.getDate() + step);
+  } else if (freq === "mingguan") {
+    base.setDate(base.getDate() + step * 7);
+  } else {
+    const targetMonth = base.getMonth() + step;
+    const year = base.getFullYear() + Math.floor(targetMonth / 12);
+    const month = ((targetMonth % 12) + 12) % 12;
+    const maxDay = new Date(year, month + 1, 0).getDate();
+    base.setFullYear(year, month, Math.min(d || 1, maxDay));
+  }
 
-  const { items } = sched;
-  const byDate = new Map(items.map((i) => [i.date, i]));
-  const first = parseISO(month);
-  const offset = (first.getDay() + 6) % 7;
-  const dim = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  const cells = [...Array(offset).fill(null), ...Array.from({ length: dim }, (_, i) => `${month.slice(0, 8)}${String(i + 1).padStart(2, "0")}`)] as (string | null)[];
-  const monthItems = items.filter((i) => i.date.startsWith(month.slice(0, 7)));
-  const doneCount = items.filter((i) => i.done).length;
+  return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, "0")}-${String(base.getDate()).padStart(2, "0")}`;
+}
+
+export default function ScheduleView({ goals, onToggle }: Props) {
+  const [selectedGoalId, setSelectedGoalId] = useState<string>("all");
   const today = todayISO();
-  const unit = UNIT[goal.frequency];
 
-  /** Buat file .ics lalu bagikan lewat share sheet HP (kalau ada), atau unduh biasa. */
-  async function exportIcs() {
-    const list = scope === "all" ? goals : [goal];
-    const { text, count, total } = buildIcs(list, { time, dayBefore, origin: window.location.origin });
-    if (!count) return setNote("Belum ada setoran mendatang untuk diekspor.");
-    const slug = goal.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "impian";
-    const file = new File([text], scope === "all" ? "pengen-deh-jadwal-nabung.ics" : `pengen-deh-${slug}.ics`, { type: "text/calendar" });
-    const extra = total > count ? ` (${count} setoran terdekat dari ${total}; ekspor lagi nanti untuk yang berikutnya)` : "";
-    try {
-      if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: "Jadwal nabung" }); return setNote(`Jadwal ${count} setoran siap dibuka di Kalender.${extra}`); }
-    } catch (e) { if (e instanceof DOMException && e.name === "AbortError") return; }
-    const url = URL.createObjectURL(file);
-    const a = document.createElement("a"); a.href = url; a.download = file.name; a.click(); URL.revokeObjectURL(url);
-    setNote(`File kalender berisi ${count} setoran terunduh. Buka file itu untuk menambahkannya ke Kalender.${extra}`);
+  const filteredGoals = useMemo(
+    () => (selectedGoalId === "all" ? goals : goals.filter((g) => g.id === selectedGoalId)),
+    [goals, selectedGoalId]
+  );
+
+  const scheduleRows = useMemo(() => {
+    const rows: { goal: Goal; item: ScheduleItem }[] = [];
+
+    for (const g of filteredGoals) {
+      const from = g.startDate > today ? g.startDate : today;
+      const needs = calcNeeds(remaining(g), from, g.targetDate);
+      const amount =
+        g.frequency === "harian" ? needs.perDay : g.frequency === "mingguan" ? needs.perWeek : needs.perMonth;
+
+      for (let i = 0; i < 60; i++) {
+        const date = addStep(g.startDate || today, g.frequency, i);
+        if (date > g.targetDate) break;
+        const done = g.deposits.some((d) => d.scheduleDate === date || d.date === date);
+        rows.push({
+          goal: g,
+          item: { date, amount, done },
+        });
+      }
+    }
+
+    return rows.sort((a, b) => a.item.date.localeCompare(b.item.date));
+  }, [filteredGoals, today]);
+
+  if (goals.length === 0) {
+    return (
+      <div className="card p-6 text-center">
+        Belum ada impian aktif untuk dijadwalkan di kalender.
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-4">
-      <div className="card space-y-2 p-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <select className="input !w-auto min-w-0 flex-1 font-bold" value={goal.id} aria-label="Pilih impian"
-            onChange={(e) => { setId(e.target.value); setMonth(monthStart(clamp(goals.find((g) => g.id === e.target.value)))); }}>
-            {goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
-          </select>
-          <span className="text-sm font-semibold">{doneCount}/{items.length} setoran dicentang</span>
+    <div className="space-y-5">
+      {/* Panel Sinkronisasi ke Kalender Bawaan HP (iPhone & Android) */}
+      <section className="card space-y-3 bg-mango/30 p-4 sm:p-5">
+        <div>
+          <h2 className="font-display text-xl font-extrabold">📅 Pasang Pengingat di Kalender HP</h2>
+          <p className="mt-1 text-xs text-muted sm:text-sm">
+            Pilih impian di bawah untuk menyinkronkan jadwal nabung otomatis beserta alarm H-1 ke kalender iPhone atau Android.
+          </p>
         </div>
-        <p className="text-sm">
-          Sisa <b><Rp value={sched.remaining} /></b>
-          {sched.upcoming > 0 && <> dibagi {sched.upcoming} setoran, jadi <b><Rp value={sched.current} /></b> per {unit}.</>}
-        </p>
-        {sched.upcoming > 0 && sched.current < sched.planned && (
-          <p className="text-sm font-semibold text-mint">Turun dari rencana awal <Rp value={sched.planned} /> karena tabunganmu sudah lebih banyak. 🎉</p>
-        )}
-        {sched.upcoming > 0 && sched.current > sched.planned && (
-          <p className="text-sm font-semibold text-pink">Naik dari rencana awal <Rp value={sched.planned} /> karena ada setoran yang belum terpenuhi.</p>
-        )}
-        {sched.missed > 0 && <p className="text-xs text-muted">{sched.missed} tanggal terlewat. Sisanya sudah dibagi ulang ke tanggal berikutnya.</p>}
+
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {goals.map((g) => (
+            <div key={g.id} className="flex flex-col justify-between gap-2 rounded-xl border-2 border-line bg-surface p-3">
+              <div>
+                <div className="font-display text-sm font-extrabold">{g.title}</div>
+                <div className="text-xs text-muted">
+                  Jadwal {g.frequency} · mulai {fmtDate(g.startDate >= today ? g.startDate : today)}
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => openAppleOrDeviceCalendarICS(g)}
+                  className="btn flex-1 justify-center !py-1.5 text-xs"
+                >
+                  🍎 Kalender iPhone
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openGoogleCalendarReminder(g)}
+                  className="btn btn-primary flex-1 justify-center !py-1.5 text-xs"
+                >
+                  📆 Google Calendar
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Filter & Daftar Jadwal */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-display text-xl font-extrabold">🗓️ Daftar Jadwal Nabung</h3>
+        <select
+          aria-label="Filter impian"
+          className="input w-auto !py-1.5 text-sm"
+          value={selectedGoalId}
+          onChange={(e) => setSelectedGoalId(e.target.value)}
+        >
+          <option value="all">Semua Impian ({goals.length})</option>
+          {goals.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.title}
+            </option>
+          ))}
+        </select>
       </div>
 
-      <details className="card p-4">
-        <summary className="cursor-pointer font-display text-lg font-extrabold">📅 Pengingat di kalender HP</summary>
-        <div className="mt-3 space-y-3 text-sm">
-          <p className="text-muted">Unduh jadwal setoran sebagai file kalender (.ics) berisi alarm pengingat. Bisa dibuka di Google Calendar (Android) maupun Kalender iPhone.</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block"><span className="mb-1 block font-bold">Jam pengingat</span>
-              <input type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} /></label>
-            <label className="block"><span className="mb-1 block font-bold">Yang diekspor</span>
-              <select className="input" value={scope} onChange={(e) => setScope(e.target.value as "one" | "all")}>
-                <option value="one">Impian ini saja</option><option value="all">Semua impian aktif</option>
-              </select></label>
-          </div>
-          <label className="flex items-center gap-2 font-semibold">
-            <input type="checkbox" className="h-5 w-5 accent-[#27c3a0]" checked={dayBefore} onChange={(e) => setDayBefore(e.target.checked)} />
-            Ingatkan juga sehari sebelumnya
-          </label>
-          <button className="btn btn-primary" onClick={() => void exportIcs()}>📅 Tambahkan ke kalender HP</button>
-          {note && <p role="status" className="font-semibold">{note}</p>}
-          <ul className="list-disc space-y-1 pl-5 text-xs text-muted">
-            <li>iPhone: ketuk file yang terunduh atau pilih Kalender di menu bagikan, lalu ketuk “Tambahkan Semua”.</li>
-            <li>Android: buka file yang terunduh dengan Google Calendar, lalu simpan.</li>
-            <li>Nominal di kalender adalah gambaran saat diekspor. Setelah menabung, ekspor lagi supaya angkanya terbaru; event yang sama diperbarui, bukan digandakan.</li>
-          </ul>
-        </div>
-      </details>
-
-      <div className="card p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <button className="btn !px-3" onClick={() => setMonth(addMonths(month, -1))} aria-label="Bulan sebelumnya">‹</button>
-          <h3 className="font-display text-xl font-extrabold capitalize">{fmtDate(month, { month: "long", year: "numeric" })}</h3>
-          <button className="btn !px-3" onClick={() => setMonth(addMonths(month, 1))} aria-label="Bulan berikutnya">›</button>
-        </div>
-        <div className="grid grid-cols-7 gap-1 text-center text-xs font-bold text-muted">{DOW.map((d) => <div key={d}>{d}</div>)}</div>
-        <div className="mt-1 grid grid-cols-7 gap-1">
-          {cells.map((iso, i) => {
-            if (!iso) return <div key={i} />;
-            const item = byDate.get(iso);
-            const base = "flex aspect-square flex-col items-center justify-center rounded-lg border-2 text-xs sm:text-sm";
-            if (!item) return <div key={i} className={`${base} border-transparent ${iso === today ? "!border-pink" : ""}`}>{Number(iso.slice(8))}</div>;
-            const tone = item.done ? "bg-mint text-[#16132e]" : item.missed ? "bg-pink/30" : "bg-mango/40";
+      {scheduleRows.length === 0 ? (
+        <div className="card p-6 text-center text-sm text-muted">Tidak ada jadwal tersisa sebelum tanggal target.</div>
+      ) : (
+        <div className="space-y-2">
+          {scheduleRows.map(({ goal, item }) => {
+            const isPast = item.date < today && !item.done;
             return (
-              <button key={i} onClick={() => onToggle(goal.id, item)} aria-pressed={item.done}
-                aria-label={`${fmtDate(iso)}: ${item.done ? "sudah disetor" : item.missed ? "terlewat" : "belum disetor"}`}
-                className={`${base} border-line font-bold ${tone} ${iso === today ? "ring-2 ring-pink" : ""}`}>
-                <span>{Number(iso.slice(8))}</span>
-                <span className="text-[10px] font-semibold leading-none">{item.done ? "✓" : item.missed ? "!" : hide ? "•••" : shortRp(item.amount)}</span>
-              </button>
+              <div
+                key={`${goal.id}-${item.date}`}
+                className={`card flex flex-wrap items-center justify-between gap-3 p-3.5 ${
+                  item.done ? "bg-mint/20 opacity-80" : isPast ? "border-pink bg-pink/10" : ""
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-display text-sm font-extrabold">{fmtDate(item.date)}</span>
+                    {isPast && (
+                      <span className="rounded-full bg-pink px-2 py-0.5 text-[10px] font-extrabold text-white">
+                        Terlewat
+                      </span>
+                    )}
+                    {item.date === today && !item.done && (
+                      <span className="rounded-full bg-mango px-2 py-0.5 text-[10px] font-extrabold text-[#16132e]">
+                        Hari ini
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-xs font-semibold text-muted">{goal.title}</div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <span className="font-display text-sm font-extrabold">
+                    <Rp value={item.amount} />
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onToggle(goal.id, item)}
+                    className={`btn !py-1.5 text-xs ${item.done ? "bg-mint !text-[#16132e]" : "btn-primary"}`}
+                  >
+                    {item.done ? "✅ Sudah" : "Tandai Setor"}
+                  </button>
+                </div>
+              </div>
             );
           })}
         </div>
-        <p className="mt-3 text-xs text-muted">✓ sudah disetor · ! terlewat (bisa dicentang kalau disetor terlambat) · angka = setoran yang perlu disisihkan</p>
-      </div>
-
-      <div className="card p-4">
-        <h3 className="mb-2 font-display text-lg font-extrabold">Jadwal bulan ini</h3>
-        {monthItems.length === 0 ? <p className="text-sm text-muted">Tidak ada jadwal setoran di bulan ini.</p> : (
-          <ul className="divide-y-2 divide-dashed divide-line/40">
-            {monthItems.map((it) => (
-              <li key={it.date}>
-                <label className="flex cursor-pointer items-center gap-3 py-2.5">
-                  <input type="checkbox" className="h-5 w-5 accent-[#27c3a0]" checked={it.done} onChange={() => onToggle(goal.id, it)} />
-                  <span className={`flex-1 ${it.done ? "text-muted line-through" : ""}`}>
-                    {fmtDate(it.date, { weekday: "short", day: "numeric", month: "short" })}
-                    {it.missed && <span className="ml-2 rounded-full border-2 border-line bg-pink/30 px-2 text-xs font-bold">terlewat</span>}
-                  </span>
-                  <b><Rp value={it.amount} /></b>
-                </label>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      )}
     </div>
   );
 }
