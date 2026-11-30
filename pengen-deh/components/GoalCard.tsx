@@ -14,6 +14,7 @@ interface Props {
   onRemoveDeposit: (depositId: string) => void;
   onPurchase?: () => void;
   onInvite?: () => void;
+  onLeaveGroup?: () => void;
 }
 
 function formatMonthsAndDaysLeft(todayStr: string, targetStr: string): { text: string; overdue: boolean } {
@@ -58,6 +59,7 @@ export default function GoalCard({
   onRemoveDeposit,
   onPurchase,
   onInvite,
+  onLeaveGroup,
 }: Props) {
   const [showHistory, setShowHistory] = useState(false);
 
@@ -80,7 +82,6 @@ export default function GoalCard({
   const isOwner = !isGroup || !goal.ownerId || goal.ownerId === currentUserId;
   const acceptedMembers = (goal.members ?? []).filter((m) => m.status === "accepted" && m.user_id !== goal.ownerId);
 
-  // Susun peserta aktif & hitung porsi masing-masing
   const participants = isGroup
     ? [
         { userId: goal.ownerId || "owner", username: goal.ownerName || "Pembuat", isOwner: true },
@@ -126,7 +127,6 @@ export default function GoalCard({
   return (
     <article className="card flex flex-col justify-between gap-4 p-4 sm:p-5">
       <div className="space-y-3">
-        {/* Header kategori & badge grup */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-line bg-mango/40 px-2.5 py-0.5 text-xs font-extrabold">
             <span aria-hidden>{cat.emoji}</span>
@@ -140,7 +140,6 @@ export default function GoalCard({
           )}
         </div>
 
-        {/* Gambar opsional */}
         {goal.imageUrl && (
           <div className="overflow-hidden rounded-xl border-2 border-line bg-bg">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -148,7 +147,6 @@ export default function GoalCard({
           </div>
         )}
 
-        {/* Judul & link produk */}
         <div>
           <h3 className="break-words font-display text-xl font-extrabold leading-snug">{goal.title}</h3>
           {goal.productUrl && (
@@ -163,7 +161,6 @@ export default function GoalCard({
           )}
         </div>
 
-        {/* Progress Bar */}
         <div className="space-y-1.5">
           <div className="flex items-baseline justify-between gap-2 text-sm">
             <span className="font-extrabold">
@@ -179,7 +176,6 @@ export default function GoalCard({
           </div>
         </div>
 
-        {/* Info target tanggal, hitung mundur bulan/hari & saran nabung */}
         <div className="space-y-2 rounded-xl border-2 border-dashed border-line p-3 text-xs leading-relaxed">
           {done ? (
             <p className="font-bold text-ink">🎉 Target tercapai! Siap dibeli kapan saja.</p>
@@ -225,7 +221,6 @@ export default function GoalCard({
             </>
           )}
 
-          {/* Rincian Porsi & Progres Tiap Anggota Grup */}
           {isGroup && splitBreakdown.length > 0 && (
             <div className="space-y-1.5 border-t border-dashed border-line pt-2">
               <div className="font-bold text-muted">Rincian porsi anggota:</div>
@@ -251,7 +246,6 @@ export default function GoalCard({
           )}
         </div>
 
-        {/* Riwayat Setoran Collapsible */}
         {goal.deposits.length > 0 && (
           <div>
             <button
@@ -313,7 +307,7 @@ export default function GoalCard({
           )}
         </div>
 
-        {isOwner && (
+        {isOwner ? (
           <div className="flex flex-wrap items-center gap-2">
             {isGroup && onInvite && (
               <button type="button" className="btn flex-1 !py-1.5 text-xs" onClick={onInvite}>
@@ -331,6 +325,19 @@ export default function GoalCard({
               🗑️ Hapus
             </button>
           </div>
+        ) : (
+          isGroup &&
+          onLeaveGroup && (
+            <div className="flex items-center">
+              <button
+                type="button"
+                className="btn w-full !py-1.5 text-xs hover:!bg-pink hover:!text-white"
+                onClick={onLeaveGroup}
+              >
+                🚪 Keluar dari Grup
+              </button>
+            </div>
+          )
         )}
       </div>
     </article>
