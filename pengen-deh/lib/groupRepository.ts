@@ -1,141 +1,195 @@
-import { supabase } from './supabase';
-import { GoalMember, GroupDepositInput, UserProfile } from '@/types';
+import { supabase } from "./supabase";
+import type { Deposit, Goal, GoalMember, UserProfile } from "@/types";
 
 export const groupRepository = {
-  // Cari user terdaftar berdasarkan email
+  async getCurrentUser(): Promise<UserProfile | null> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return null;
+    const { data } = await supabase
+      .from("profiles")
+      .select("id, email, full_name")
+      .eq("id", user.id)
+      .single();
+    return data ?? {
+      id: user.id,
+      email: user.email ?? "",
+      full_name: user.user_metadata?.full_name || user.email?.split("@")[0] || "User",
+    };
+  },
+
   async findUserByEmail(email: string): Promise<UserProfile | null> {
     const { data, error } = await supabase
-      .from('profiles')
-      .select('id, email, full_name')
-      .ilike('email', email.trim())
+      .from("profiles")
+      .select("id, email, full_name")
+      .ilike("email", email.trim())
       .single();
-
     if (error || !data) return null;
     return data;
   },
 
-  // Kirim undangan wishlist grup ke user lain
-  async inviteMember(goalId: string, inviteeId: string, inviterId: string) {
-    const { data, error } = await supabase
-      .from('goal_members')
-      .insert({
-        goal_id: goalId,
-        user_id: inviteeId,
-        invited_by: inviterId,
-        role: 'member',
-        status: 'pending',
-      })
-      .select()
-      .single();
-
-    if (error) {
-      if (error.code === '23505') {
-        throw new Error('User ini sudah pernah diundang ke wishlist grup ini.');
-      }
-      throw error;
-    }
-    return data;
-  },
-
-  // Ambil daftar undangan masuk (status = pending) untuk notifikasi lonceng
-  async getPendingInvitations(userId: string): Promise<GoalMember[]> {
-    const { data, error } = await supabase
-      .from('goal_members')
-      .select(`
-        *,
-        goal:goals (id, title, target_amount),
-        inviter:profiles!goal_members_invited_by_fkey (id, email, full_name)
-      `)
-      .eq('user_id', userId)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-    return (data as unknown as GoalMember[]) || [];
-  },
-
-  // Terima atau tolak ajakan wishlist grup
-  async respondToInvitation(memberRecordId: string, decision: 'accepted' | 'declined') {
-    const { error } = await supabase
-      .from('goal_members')
-      .update({ status: decision })
-      .eq('id', memberRecordId);
-
+  async saveGroupGoal(goal: Goal, ownerId: string) {
+    const { error } = await supabase.from("goals").upsert({
+      id: goal.id,
+      user_id: ownerId,
+      title: goal.title,
+      category: goal.category,
+      url: goal.productUrl ?? null,
+      image_url: goal.imageUrl ?? null,
+      target_amount: goal.mainAmount,
+      extra_cost: goal.extras.reduce((s, x) => s + x.amount, 0),
+      target_date: goal.targetDate,
+      type: "group",
+      // Simpan metadata lengkap aplikasi (extras, frequency, startDate, dll)
+      note_meta: JSON.stringify({
+        extras: goal.extras,
+        startDate: goal.startDate,
+        initialBalance: goal.initialBalance,
+        frequency: goal.frequency,
+        purchasedAt: goal.purchasedAt,
+      }),
+    });
     if (error) throw error;
   },
 
-  // Ambil semua anggota dalam 1 wishlist grup
-  async getGroupMembers(goalId: string): Promise<GoalMember[]> {
-    const { data, error } = await supabase
-      .from('goal_members')
-      .select(`
-        *,
-        profile:profiles!goal_members_user_id_fkey (id, email, full_name)
-      `)
-      .eq('goal_id', goalId)
-      .order('created_at', { ascending: true });
-
+  async deleteGroupGoal(goalId: string) {
+    const { error } = await supabase.from("goals").delete().eq("id", goalId);
     if (error) throw error;
-    return (data as unknown as GoalMember[]) || [];
   },
 
-  // Ambil semua wishlist grup milik user (buatan sendiri + yang diterima)
-  async getGroupGoals(userId: string) {
-    const { data: ownedGoals, error: err1 } = await supabase
-      .from('goals')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('type', 'group');
+  async loadGroupGoals(userId: string): Promise<Goal[]> {
+    // 1. Ambil goal grup buatan sendiri
+    const { data: owned } = await supabase
+      .from("goals")
+      .select("*, owner:profiles!goals_user_id_fkey(id, email, full_name)")
+      .eq("user_id", userId)
+      .eq("type", "group");
 
-    if (err1) throw err1;
+    // 2. Ambil goal grup tempat user bergabung (accepted)
+    const { data: joinedRows } = await supabase
+      .from("goal_members")
+      .select("goal:goals(*, owner:profiles!goals_user_id_fkey(id, email, full_name))")
+      .eq("user_id", userId)
+      .eq("status", "accepted");
 
-    const { data: memberships, error: err2 } = await supabase
-      .from('goal_members')
-      .select('goal:goals(*)')
-      .eq('user_id', userId)
-      .eq('status', 'accepted');
-
-    if (err2) throw err2;
-
-    const joinedGoals = (memberships || [])
-      .map((m: any) => m.goal)
+    const joined = (joinedRows ?? [])
+      .map((r: any) => r.goal)
       .filter((g: any) => g && g.user_id !== userId);
 
-    return [...(ownedGoals || []), ...joinedGoals];
+    const rawGoals = [...(owned ?? []), ...joined];
+    const result: Goal[] = [];
+
+    for (const row of rawGoals) {
+      const [{ data: deps }, { data: mems }] = await Promise.all([
+        supabase
+          .from("deposits")
+          .select(`
+            id, amount, note, created_at, contributor_id,
+            contributor:profiles!deposits_contributor_id_fkey(full_name, email),
+            recorder:profiles!deposits_recorded_by_fkey(full_name, email)
+          `)
+          .eq("goal_id", row.id)
+          .order("created_at", { ascending: true }),
+        supabase
+          .from("goal_members")
+          .select("*, profile:profiles!goal_members_user_id_fkey(id, email, full_name)")
+          .eq("goal_id", row.id),
+      ]);
+
+      let meta: any = {};
+      try {
+        if (row.note_meta) meta = JSON.parse(row.note_meta);
+      } catch {}
+
+      const deposits: Deposit[] = (deps ?? []).map((d: any) => ({
+        id: d.id,
+        amount: Number(d.amount),
+        date: d.note || d.created_at?.slice(0, 10),
+        contributorId: d.contributor_id,
+        contributorName: d.contributor?.full_name || d.contributor?.email || "Anggota",
+        recordedByName: d.recorder?.full_name || d.recorder?.email,
+      }));
+
+      result.push({
+        id: row.id,
+        title: row.title,
+        category: row.category || "lainnya",
+        mainAmount: Number(row.target_amount),
+        extras: meta.extras ?? [],
+        startDate: meta.startDate ?? row.created_at?.slice(0, 10),
+        targetDate: row.target_date,
+        initialBalance: meta.initialBalance ?? 0,
+        frequency: meta.frequency ?? "bulanan",
+        deposits,
+        createdAt: row.created_at,
+        purchasedAt: meta.purchasedAt,
+        productUrl: row.url ?? undefined,
+        imageUrl: row.image_url ?? undefined,
+        type: "group",
+        ownerId: row.user_id,
+        ownerName: row.owner?.full_name || row.owner?.email || "Pembuat Grup",
+        members: (mems as unknown as GoalMember[]) ?? [],
+      });
+    }
+
+    return result;
   },
 
-  // Catat setoran tabungan di wishlist grup
-  async addGroupDeposit(input: GroupDepositInput) {
-    const { data, error } = await supabase
-      .from('deposits')
-      .insert({
-        goal_id: input.goalId,
-        amount: input.amount,
-        note: input.note || '',
-        contributor_id: input.contributorId,
-        recorded_by: input.recordedBy,
-        created_at: new Date().toISOString(),
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
-    return data;
+  async inviteMember(goalId: string, inviteeId: string, inviterId: string) {
+    const { error } = await supabase.from("goal_members").insert({
+      goal_id: goalId,
+      user_id: inviteeId,
+      invited_by: inviterId,
+      role: "member",
+      status: "pending",
+    });
+    if (error) {
+      if (error.code === "23505") throw new Error("User ini sudah pernah diajak ke wishlist grup ini.");
+      throw error;
+    }
   },
 
-  // Ambil riwayat setoran beserta nama penyetor & pencatat
-  async getGroupDeposits(goalId: string) {
+  async getPendingInvitations(userId: string): Promise<GoalMember[]> {
     const { data, error } = await supabase
-      .from('deposits')
+      .from("goal_members")
       .select(`
         *,
-        contributor:profiles!deposits_contributor_id_fkey (id, full_name, email),
-        recorder:profiles!deposits_recorded_by_fkey (id, full_name, email)
+        goal:goals(id, title),
+        inviter:profiles!goal_members_invited_by_fkey(id, email, full_name)
       `)
-      .eq('goal_id', goalId)
-      .order('created_at', { ascending: false });
-
+      .eq("user_id", userId)
+      .eq("status", "pending")
+      .order("created_at", { ascending: false });
     if (error) throw error;
-    return data || [];
+    return (data as unknown as GoalMember[]) ?? [];
+  },
+
+  async respondToInvitation(memberId: string, decision: "accepted" | "declined") {
+    const { error } = await supabase
+      .from("goal_members")
+      .update({ status: decision })
+      .eq("id", memberId);
+    if (error) throw error;
+  },
+
+  async addGroupDeposit(params: {
+    goalId: string;
+    amount: number;
+    date: string;
+    contributorId: string;
+    recordedBy: string;
+  }) {
+    const { error } = await supabase.from("deposits").insert({
+      goal_id: params.goalId,
+      amount: params.amount,
+      note: params.date,
+      contributor_id: params.contributorId,
+      recorded_by: params.recordedBy,
+    });
+    if (error) throw error;
+  },
+
+  async removeGroupDeposit(depositId: string) {
+    const { error } = await supabase.from("deposits").delete().eq("id", depositId);
+    if (error) throw error;
   },
 };
