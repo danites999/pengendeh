@@ -53,7 +53,18 @@ export default function AppShell({ username, onLogout }: { username?: string; on
 
   const [syncError, setSyncError] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
-  const errText = (e: unknown) => (e instanceof Error ? e.message : "penyebab tidak diketahui");
+
+  const errText = (e: unknown) => {
+    if (e instanceof Error) return e.message;
+    if (e && typeof e === "object" && "message" in e) {
+      return String((e as { message: unknown }).message);
+    }
+    try {
+      return JSON.stringify(e);
+    } catch {
+      return "penyebab tidak diketahui";
+    }
+  };
 
   const refreshGroupGoals = useCallback(async (userId: string) => {
     try {
@@ -227,9 +238,13 @@ export default function AppShell({ username, onLogout }: { username?: string; on
   async function purchase(g: Goal) {
     if (g.type === "group") {
       if (!currentUser) return;
-      await groupRepository.saveGroupGoal({ ...g, purchasedAt: todayISO() }, currentUser.id);
-      await refreshGroupGoals(currentUser.id);
-      flash("Wishlist grup dicatat sudah dibeli! 🛍️");
+      try {
+        await groupRepository.saveGroupGoal({ ...g, purchasedAt: todayISO() }, currentUser.id);
+        await refreshGroupGoals(currentUser.id);
+        flash("Wishlist grup dicatat sudah dibeli! 🛍️");
+      } catch (e) {
+        alert(`Gagal memperbarui status: ${errText(e)}`);
+      }
       return;
     }
     patchPersonal(g.id, (x) => ({ ...x, purchasedAt: todayISO() }));
@@ -239,8 +254,12 @@ export default function AppShell({ username, onLogout }: { username?: string; on
   async function undoPurchase(id: string) {
     const grp = groupGoals.find((g) => g.id === id);
     if (grp && currentUser) {
-      await groupRepository.saveGroupGoal({ ...grp, purchasedAt: undefined }, currentUser.id);
-      await refreshGroupGoals(currentUser.id);
+      try {
+        await groupRepository.saveGroupGoal({ ...grp, purchasedAt: undefined }, currentUser.id);
+        await refreshGroupGoals(currentUser.id);
+      } catch (e) {
+        alert(`Gagal membatalkan status: ${errText(e)}`);
+      }
       return;
     }
     patchPersonal(id, (g) => ({ ...g, purchasedAt: undefined }));
@@ -294,7 +313,6 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     }
   }
 
-  // Goals berdasarkan tab Pribadi vs Grup
   const scopedGoals = wishScope === "personal" ? personalGoals : groupGoals;
   const allCombinedGoals = useMemo(() => [...personalGoals, ...groupGoals], [personalGoals, groupGoals]);
 
