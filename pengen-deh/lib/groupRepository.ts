@@ -1,11 +1,46 @@
 import { supabase } from "./supabase";
-import type { Deposit, Goal, GoalMember, UserProfile } from "@/types";
+import type { Deposit, Goal, GoalMember, GoalNudge, UserProfile } from "@/types";
 
 function formatSupabaseError(error: any): Error {
   if (!error) return new Error("Terjadi kesalahan tidak dikenal pada server.");
   if (error instanceof Error) return error;
   const parts = [error.message, error.details, error.hint, error.code ? `(Kode: ${error.code})` : ""].filter(Boolean);
   return new Error(parts.length > 0 ? parts.join(" — ") : JSON.stringify(error));
+}
+
+function parseDepositNote(rawNote: string | null, fallbackDate: string): {
+  date: string;
+  scheduleDate?: string;
+  method?: string;
+  verified?: boolean;
+} {
+  if (!rawNote) return { date: fallbackDate };
+  if (rawNote.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(rawNote);
+      return {
+        date: parsed.date || fallbackDate,
+        scheduleDate: parsed.scheduleDate || undefined,
+        method: parsed.method || undefined,
+        verified: Boolean(parsed.verified),
+      };
+    } catch {}
+  }
+  return { date: rawNote };
+}
+
+function serializeDepositNote(params: {
+  date: string;
+  scheduleDate?: string;
+  method?: string;
+  verified?: boolean;
+}): string {
+  return JSON.stringify({
+    date: params.date,
+    scheduleDate: params.scheduleDate ?? null,
+    method: params.method ?? null,
+    verified: Boolean(params.verified),
+  });
 }
 
 export const groupRepository = {
@@ -200,10 +235,16 @@ export const groupRepository = {
         .map((d: any) => {
           const contrib = d.contributor_id ? profileMap.get(d.contributor_id) : undefined;
           const rec = d.recorded_by ? profileMap.get(d.recorded_by) : undefined;
+          const fallbackDate = d.created_at?.slice(0, 10) || "";
+          const parsed = parseDepositNote(d.note, fallbackDate);
+
           return {
             id: d.id,
             amount: Number(d.amount),
-            date: d.note || d.created_at?.slice(0, 10),
+            date: parsed.date,
+            scheduleDate: parsed.scheduleDate,
+            method: parsed.method,
+            verified: parsed.verified,
             contributorId: d.contributor_id,
             contributorName: contrib?.username || contrib?.full_name || "Anggota",
             recordedByName: rec?.username || rec?.full_name,
@@ -306,19 +347,99 @@ export const groupRepository = {
     date: string;
     contributorId: string;
     recordedBy: string;
+    scheduleDate?: string;
+    method?: string;
+    verified?: boolean;
   }) {
     const { error } = await supabase.from("deposits").insert({
       goal_id: params.goalId,
       amount: params.amount,
-      note: params.date,
+      note: serializeDepositNote({
+        date: params.date,
+        scheduleDate: params.scheduleDate,
+        method: params.method,
+        verified: params.verified,
+      }),
       contributor_id: params.contributorId,
       recorded_by: params.recordedBy,
     });
     if (error) throw formatSupabaseError(error);
   },
 
+  async toggleVerifyDeposit(deposit: Deposit) {
+    const { error } = await supabase
+      .from("deposits")
+      .update({
+        note: serializeDepositNote({
+          date: deposit.date,
+          scheduleDate: deposit.scheduleDate,
+          method: deposit.method,
+          verified: !deposit.verified,
+        }),
+      })
+      .eq("id", deposit.id);
+    if (error) throw formatSupabaseError(error);
+  },
+
   async removeGroupDeposit(depositId: string) {
     const { error } = await supabase.from("deposits").delete().eq("id", depositId);
     if (error) throw formatSupabaseError(error);
+  },
+
+  // Fitur Colek / Ingatkan Teman (Nudge)
+  async sendNudge(params: {
+    goalId: string;
+    fromUserId: string;
+    toUserId: string;
+    message: string;
+  }) {
+    const { error } = await supabase.from("goal_nudges").insert({
+      goal_id: params.goalId,
+      from_user_id: params.fromUserId,
+      to_user_id: params.toUserId,
+      message: params.message,
+      is_read: false,
+    });
+    if (error) throw formatSupabaseError(error);
+  },
+
+  async getUnreadNudges(userId: string): Promise<GoalNudge[]> {
+    const { data: rows, error } = await supabase
+      .from("goal_nudges")
+      .select("*")
+      .eq("to_user_id", userId)
+      .eq("is_read", false)
+      .order("created_at", { ascending: false });
+
+    if (error) return [];
+    if (!rows || rows.length === 0) return [];
+
+    const goalIds = Array.from(new Set(rows.map((r: any) => r.goal_id).filter(Boolean)));
+    const senderIds = Array.from(new Set(rows.map((r: any) => r.from_user_id).filter(Boolean)));
+
+    const [{ data: goalsData }, { data: sendersData }] = await Promise.all([
+      goalIds.length > 0
+        ? supabase.from("goals").select("id, title").in("id", goalIds)
+        : Promise.resolve({ data: [] }),
+      senderIds.length > 0
+        ? supabase.from("profiles").select("id, email, full_name, username").in("id", senderIds)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    const goalMap = new Map<string, any>();
+    (goalsData ?? []).forEach((g: any) => goalMap.set(g.id, g));
+
+    const senderMap = new Map<string, UserProfile>();
+    (sendersData ?? []).forEach((p: any) => senderMap.set(p.id, p));
+
+    return rows.map((r: any) => ({
+      ...r,
+      goal: goalMap.get(r.goal_id),
+      sender: senderMap.get(r.from_user_id),
+    }));
+  },
+
+  async markNudgeRead(nudgeId: string) {
+    await supabase.from("goal_nudges").update({ is_read: true }).eq("id", nudgeId);
   },
 };
