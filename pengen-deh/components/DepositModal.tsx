@@ -35,7 +35,7 @@ export default function DepositModal({ goal, currentUserId, currentUserName, onS
     let contributorName = currentUserName || "Saya";
     if (isOwner && contributorId !== currentUserId) {
       const found = acceptedMembers.find((m) => m.user_id === contributorId);
-      contributorName = found?.profile?.full_name || found?.profile?.email || "Anggota";
+      contributorName = found?.profile?.username || found?.profile?.full_name || "Anggota";
     }
 
     onSave({
@@ -61,10 +61,10 @@ export default function DepositModal({ goal, currentUserId, currentUserName, onS
               value={contributorId}
               onChange={(e) => setContributorId(e.target.value)}
             >
-              <option value={currentUserId}>{currentUserName || "Saya sendiri"} (Pembuat Grup)</option>
+              <option value={currentUserId}>@{currentUserName || "Saya sendiri"} (Pembuat Grup)</option>
               {acceptedMembers.map((m) => (
                 <option key={m.user_id} value={m.user_id}>
-                  {m.profile?.full_name || m.profile?.email}
+                  @{m.profile?.username || m.profile?.full_name}
                 </option>
               ))}
             </select>
