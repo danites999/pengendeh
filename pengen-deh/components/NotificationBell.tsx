@@ -1,9 +1,9 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { groupRepository } from "@/lib/groupRepository";
 import { calcNeeds, fmtDate, isDone, remaining, todayISO, totalTarget } from "@/lib/calculator";
-import type { Goal, GoalMember } from "@/types";
+import type { Goal, GoalMember, GoalNudge } from "@/types";
 import { Rp } from "./Privacy";
 
 interface Props {
@@ -46,16 +46,13 @@ function isScheduledOnDate(goal: Goal, checkISO: string): boolean {
   const start = parseLocalISO(goal.startDate);
   const check = parseLocalISO(checkISO);
 
-  if (goal.frequency === "harian") {
-    return true;
-  }
+  if (goal.frequency === "harian") return true;
 
   if (goal.frequency === "mingguan") {
     const diffDays = Math.round((check.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
     return diffDays >= 0 && diffDays % 7 === 0;
   }
 
-  // Bulanan: jatuh pada tanggal yang sama setiap bulan (atau akhir bulan jika tanggal melebihi jumlah hari bulan tsb)
   const targetDay = start.getDate();
   const lastDayOfCheckMonth = new Date(check.getFullYear(), check.getMonth() + 1, 0).getDate();
   const effectiveDay = Math.min(targetDay, lastDayOfCheckMonth);
@@ -87,29 +84,67 @@ function getSuggestedAmount(goal: Goal, currentUserId: string, fromISO: string):
   return goal.frequency === "harian" ? n.perDay : goal.frequency === "mingguan" ? n.perWeek : n.perMonth;
 }
 
+async function showSystemPushNotification(title: string, body: string, tag: string) {
+  if (typeof window === "undefined" || !("Notification" in window)) return;
+  if (Notification.permission !== "granted") return;
+
+  try {
+    if ("serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(title, {
+        body,
+        tag,
+        icon: "/favicon.ico",
+      });
+      return;
+    }
+    new Notification(title, { body, tag });
+  } catch {}
+}
+
 export default function NotificationBell({ currentUserId, goals, onAccepted, onQuickDeposit }: Props) {
   const [invites, setInvites] = useState<GoalMember[]>([]);
+  const [nudges, setNudges] = useState<GoalNudge[]>([]);
   const [open, setOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | "unsupported">("default");
+  const pushedTags = useRef<Set<string>>(new Set());
 
-  const loadInvites = async () => {
+  useEffect(() => {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotifPerm("unsupported");
+    } else {
+      setNotifPerm(Notification.permission);
+    }
+  }, []);
+
+  const loadAllNotifs = async () => {
     try {
-      const data = await groupRepository.getPendingInvitations(currentUserId);
-      setInvites(data);
+      const [invData, nudgeData] = await Promise.all([
+        groupRepository.getPendingInvitations(currentUserId),
+        groupRepository.getUnreadNudges(currentUserId),
+      ]);
+      setInvites(invData);
+      setNudges(nudgeData);
     } catch {}
   };
 
   useEffect(() => {
     if (!currentUserId) return;
-    void loadInvites();
+    void loadAllNotifs();
 
     const ch = supabase
-      .channel(`invites-${currentUserId}`)
+      .channel(`notifs-${currentUserId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "goal_members", filter: `user_id=eq.${currentUserId}` },
-        () => void loadInvites()
+        () => void loadAllNotifs()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "goal_nudges", filter: `to_user_id=eq.${currentUserId}` },
+        () => void loadAllNotifs()
       )
       .subscribe();
 
@@ -134,7 +169,6 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
       for (const c of checks) {
         if (!isScheduledOnDate(g, c.date)) continue;
 
-        // Cek apakah user sudah setor untuk jadwal tanggal tersebut
         const alreadyPaid = g.deposits.some((d) => {
           const sameDate = d.scheduleDate === c.date || d.date === c.date;
           if (!sameDate) return false;
@@ -166,6 +200,57 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
     return list;
   }, [goals, currentUserId, dismissedIds]);
 
+  // Kirim Push Notification HP otomatis untuk pengingat & colek teman yang baru masuk
+  useEffect(() => {
+    if (notifPerm !== "granted") return;
+
+    for (const rem of reminders) {
+      const tag = `rem-${rem.id}`;
+      if (pushedTags.current.has(tag)) continue;
+      pushedTags.current.add(tag);
+
+      const rp = new Intl.NumberFormat("id-ID", {
+        style: "currency",
+        currency: "IDR",
+        maximumFractionDigits: 0,
+      }).format(rem.amount);
+
+      void showSystemPushNotification(
+        `🗓️ Pengingat Nabung (${rem.whenLabel})`,
+        `${rem.whenLabel} jadwal nabung "${rem.goal.title}" sebesar ${rp}.`,
+        tag
+      );
+    }
+
+    for (const n of nudges) {
+      const tag = `nudge-${n.id}`;
+      if (pushedTags.current.has(tag)) continue;
+      pushedTags.current.add(tag);
+
+      const senderName = n.sender?.username || n.sender?.full_name || "Teman";
+      void showSystemPushNotification(
+        `👋 Colek Nabung dari @${senderName}`,
+        n.message || `Yuk setor tabungan untuk "${n.goal?.title || "Wishlist Grup"}"!`,
+        tag
+      );
+    }
+  }, [reminders, nudges, notifPerm]);
+
+  async function enablePushNotif() {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPerm(perm);
+      if (perm === "granted") {
+        void showSystemPushNotification(
+          "🔔 Notifikasi Pengen Deh Aktif!",
+          "Pengingat jadwal nabung H-1 dan colek teman akan muncul di layar HP-mu.",
+          "welcome-notif"
+        );
+      }
+    } catch {}
+  }
+
   async function respond(id: string, decision: "accepted" | "declined") {
     setBusyId(id);
     try {
@@ -182,7 +267,12 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
     }
   }
 
-  const totalNotif = invites.length + reminders.length;
+  async function dismissNudge(id: string) {
+    setNudges((prev) => prev.filter((x) => x.id !== id));
+    await groupRepository.markNudgeRead(id);
+  }
+
+  const totalNotif = invites.length + reminders.length + nudges.length;
 
   return (
     <div className="relative">
@@ -225,12 +315,69 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
               </div>
             </div>
 
+            {/* Banner Izin Notifikasi Layar HP (PWA) */}
+            {notifPerm === "default" && (
+              <div className="flex items-center justify-between gap-2 border-b-2 border-line bg-mint/30 px-4 py-2.5 text-xs">
+                <span className="font-semibold">Aktifkan notifikasi di layar HP?</span>
+                <button
+                  type="button"
+                  onClick={() => void enablePushNotif()}
+                  className="rounded-lg border border-line bg-ink px-2.5 py-1 font-extrabold text-bg"
+                >
+                  Aktifkan
+                </button>
+              </div>
+            )}
+
             <div className="max-h-[65vh] divide-y-2 divide-dashed divide-line overflow-y-auto sm:max-h-96">
               {totalNotif === 0 ? (
                 <p className="p-5 text-center text-sm text-muted">Belum ada notifikasi baru.</p>
               ) : (
                 <>
-                  {/* Pengingat Jadwal Nabung dari Kalender */}
+                  {/* 1. Colek / Pengingat dari Pembuat Grup */}
+                  {nudges.map((n) => {
+                    const senderName = n.sender?.username || n.sender?.full_name || "Pembuat Grup";
+                    const targetGoal = goals.find((g) => g.id === n.goal_id);
+                    return (
+                      <div key={n.id} className="space-y-2.5 bg-mango/15 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="space-y-1">
+                            <span className="inline-block rounded-full border border-line bg-mango px-2 py-0.5 text-[11px] font-extrabold text-[#16132e]">
+                              👋 Colek Nabung dari @{senderName}
+                            </span>
+                            <div className="font-display text-base font-extrabold leading-snug text-ink">
+                              {n.goal?.title || "Wishlist Grup"}
+                            </div>
+                            <p className="text-xs leading-relaxed text-muted">{n.message}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void dismissNudge(n.id)}
+                            title="Tutup"
+                            className="shrink-0 rounded-lg border border-line px-1.5 py-0.5 text-[11px] font-bold text-muted hover:bg-bg"
+                          >
+                            ✕
+                          </button>
+                        </div>
+
+                        {targetGoal && onQuickDeposit && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void dismissNudge(n.id);
+                              setOpen(false);
+                              onQuickDeposit(targetGoal);
+                            }}
+                            className="btn btn-primary w-full !py-1.5 text-xs"
+                          >
+                            + Setor Sekarang
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* 2. Pengingat Jadwal Nabung dari Kalender */}
                   {reminders.map((rem) => (
                     <div key={rem.id} className="space-y-2.5 p-4">
                       <div className="flex items-start justify-between gap-2">
@@ -286,7 +433,7 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
                     </div>
                   ))}
 
-                  {/* Undangan Wishlist Grup */}
+                  {/* 3. Undangan Wishlist Grup */}
                   {invites.map((inv) => {
                     const groupTitle = inv.goal?.title || "Wishlist Grup";
                     const inviterName = inv.inviter?.username || inv.inviter?.full_name || "seseorang";
