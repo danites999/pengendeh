@@ -38,6 +38,7 @@ export default function AppShell({ username, onLogout }: { username?: string; on
   const [wishScope, setWishScope] = useState<GoalType>("personal");
 
   const [loaded, setLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<Tab>("impian");
   const [hidden, setHidden] = useState(false);
   const [dark, setDark] = useState(false);
@@ -54,6 +55,10 @@ export default function AppShell({ username, onLogout }: { username?: string; on
   const [syncError, setSyncError] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
 
+  // Pull-to-refresh touch tracking untuk homescreen PWA
+  const pullStartY = useRef<number | null>(null);
+  const [pullDistance, setPullDistance] = useState(0);
+
   const errText = (e: unknown) => {
     if (e instanceof Error) return e.message;
     if (e && typeof e === "object" && "message" in e) {
@@ -66,6 +71,11 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     }
   };
 
+  const flash = useCallback((m: string) => {
+    setToast(m);
+    setTimeout(() => setToast(""), 3000);
+  }, []);
+
   const refreshGroupGoals = useCallback(async (userId: string) => {
     try {
       const grp = await groupRepository.loadGroupGoals(userId);
@@ -75,8 +85,12 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     }
   }, []);
 
-  const loadAll = useCallback(async () => {
-    setLoaded(false);
+  const loadAll = useCallback(async (isManualRefresh = false) => {
+    if (isManualRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoaded(false);
+    }
     setLoadFailed(false);
     try {
       let data = await repository.load();
@@ -96,15 +110,20 @@ export default function AppShell({ username, onLogout }: { username?: string; on
       if (u) {
         await refreshGroupGoals(u.id);
       }
+      if (isManualRefresh) {
+        flash("Data berhasil diperbarui 🔄");
+      }
     } catch (e) {
       setSyncError(errText(e));
-      setLoadFailed(true);
+      if (!isManualRefresh) setLoadFailed(true);
+    } finally {
+      setLoaded(true);
+      setRefreshing(false);
     }
-    setLoaded(true);
-  }, [refreshGroupGoals]);
+  }, [refreshGroupGoals, flash]);
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(false);
   }, [loadAll]);
 
   useEffect(() => {
@@ -119,11 +138,6 @@ export default function AppShell({ username, onLogout }: { username?: string; on
       void supabase.removeChannel(ch);
     };
   }, [currentUser, refreshGroupGoals]);
-
-  const flash = (m: string) => {
-    setToast(m);
-    setTimeout(() => setToast(""), 3000);
-  };
 
   const persistPersonal = useCallback((next: Goal[], cap: number) => {
     const d: AppData = { version: 1, goals: next, monthlyCapacity: cap || undefined };
@@ -245,6 +259,18 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     commitPersonal(personalGoals.filter((x) => x.id !== g.id));
   }
 
+  async function leaveGroup(g: Goal) {
+    if (!currentUser) return;
+    if (!confirm(`Keluar dari wishlist grup "${g.title}"?`)) return;
+    try {
+      await groupRepository.leaveGroupGoal(g.id, currentUser.id);
+      setGroupGoals((prev) => prev.filter((x) => x.id !== g.id));
+      flash(`Kamu keluar dari "${g.title}".`);
+    } catch (e) {
+      alert(`Gagal keluar dari grup: ${errText(e)}`);
+    }
+  }
+
   async function purchase(g: Goal) {
     if (g.type === "group") {
       if (!currentUser) return;
@@ -323,6 +349,33 @@ export default function AppShell({ username, onLogout }: { username?: string; on
     }
   }
 
+  // Handler gestur tarik ke bawah (Pull-to-Refresh) untuk mode homescreen PWA
+  function handleTouchStart(e: React.TouchEvent) {
+    if (window.scrollY === 0 && !refreshing) {
+      pullStartY.current = e.touches[0].clientY;
+    } else {
+      pullStartY.current = null;
+    }
+  }
+
+  function handleTouchMove(e: React.TouchEvent) {
+    if (pullStartY.current === null) return;
+    const delta = e.touches[0].clientY - pullStartY.current;
+    if (delta > 0 && window.scrollY === 0) {
+      setPullDistance(Math.min(delta, 90));
+    } else {
+      setPullDistance(0);
+    }
+  }
+
+  function handleTouchEnd() {
+    if (pullDistance >= 65 && !refreshing) {
+      void loadAll(true);
+    }
+    pullStartY.current = null;
+    setPullDistance(0);
+  }
+
   const scopedGoals = wishScope === "personal" ? personalGoals : groupGoals;
   const allCombinedGoals = useMemo(() => [...personalGoals, ...groupGoals], [personalGoals, groupGoals]);
 
@@ -349,7 +402,7 @@ export default function AppShell({ username, onLogout }: { username?: string; on
           <p className="text-sm text-muted">
             Penyebab dari server: <b className="text-ink">{syncError}</b>
           </p>
-          <button className="btn btn-primary" onClick={() => void loadAll()}>
+          <button className="btn btn-primary" onClick={() => void loadAll(false)}>
             Coba lagi
           </button>
         </div>
@@ -377,13 +430,38 @@ export default function AppShell({ username, onLogout }: { username?: string; on
 
   return (
     <PrivacyContext.Provider value={hidden}>
-      <div className="mx-auto max-w-6xl px-4 pb-28 pt-4 md:pb-10">
-        <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div
+        className="mx-auto max-w-6xl px-4 pb-28 pt-4 md:pb-10"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        {/* Indikator Pull-to-Refresh untuk Homescreen PWA */}
+        {(pullDistance > 15 || refreshing) && (
+          <div className="mb-3 flex items-center justify-center">
+            <span className="rounded-full border-2 border-line bg-mango px-3 py-1 text-xs font-extrabold text-[#16132e]">
+              {refreshing ? "🔄 Memperbarui data..." : pullDistance >= 65 ? "⬆️ Lepas untuk refresh" : "⬇️ Tarik ke bawah untuk refresh"}
+            </span>
+          </div>
+        )}
+
+        <header className="mb-5 flex flex-wrap items-center justify-between gap-2">
           <div className="font-display text-2xl font-extrabold">
             Pengen Deh<span className="text-pink">.</span>
           </div>
           {nav("hidden gap-1 md:flex")}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              className="btn"
+              disabled={refreshing}
+              onClick={() => void loadAll(true)}
+              aria-label="Refresh data"
+              title="Refresh data"
+            >
+              <span className={refreshing ? "inline-block animate-spin" : ""}>🔄</span>
+              <span className="hidden sm:inline">{refreshing ? "Memuat..." : "Refresh"}</span>
+            </button>
             {currentUser && (
               <NotificationBell
                 currentUserId={currentUser.id}
@@ -394,7 +472,7 @@ export default function AppShell({ username, onLogout }: { username?: string; on
                 }}
               />
             )}
-            <button className="btn" onClick={toggleHidden} aria-pressed={hidden}>
+            <button className="btn" onClick={toggleHidden} aria-pressed={hidden} title="Sembunyikan/tampilkan nominal">
               {hidden ? "🙈" : "👁️"}
               <span className="hidden sm:inline">{hidden ? "Tampilkan nominal" : "Sembunyikan nominal"}</span>
             </button>
@@ -558,6 +636,7 @@ export default function AppShell({ username, onLogout }: { username?: string; on
                       onDelete={() => void del(g)}
                       onRemoveDeposit={(id) => void removeDeposit(g, id)}
                       onInvite={() => setInviteFor(g)}
+                      onLeaveGroup={() => void leaveGroup(g)}
                     />
                   ))}
                 </div>
@@ -579,6 +658,7 @@ export default function AppShell({ username, onLogout }: { username?: string; on
                       onDelete={() => void del(g)}
                       onRemoveDeposit={(id) => void removeDeposit(g, id)}
                       onInvite={() => setInviteFor(g)}
+                      onLeaveGroup={() => void leaveGroup(g)}
                     />
                   ))}
                 </div>
