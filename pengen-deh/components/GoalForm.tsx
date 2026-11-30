@@ -2,7 +2,8 @@
 import { useMemo, useState } from "react";
 import type { Category, CostItem, Frequency, Goal } from "@/types";
 import { CATEGORIES, SUGGESTIONS } from "@/lib/categories";
-import { calcNeeds, estimateDate, fmtDate, normalizeUrl, todayISO, uid } from "@/lib/calculator";
+import { calcNeeds, estimateDate, fmtDate, normalizeImageUrl, normalizeUrl, todayISO, uid } from "@/lib/calculator";
+import { fetchProductImage } from "@/lib/linkPreview";
 import { Field, Modal, NumInput } from "./ui";
 import { Rp } from "./Privacy";
 
@@ -26,6 +27,21 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
   const [custom, setCustom] = useState<number | null>(null); // nominal setoran yang diketik manual
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [productUrl, setProductUrl] = useState(goal?.productUrl ?? "");
+  const [imageUrl, setImageUrl] = useState(goal?.imageUrl ?? "");
+  const [fetching, setFetching] = useState(false);
+  const [imgMsg, setImgMsg] = useState("");
+
+  async function fetchImage() {
+    const u = normalizeUrl(productUrl);
+    if (!u) return setErrors((x) => ({ ...x, url: "Isi link produk yang valid dulu." }));
+    setFetching(true); setImgMsg("");
+    try {
+      const img = await fetchProductImage(u);
+      if (img) { setImageUrl(img); setImgMsg("Gambar produk ditemukan ✓"); }
+      else setImgMsg("Situs ini tidak menyediakan gambar. Tempel alamat gambar secara manual di bawah.");
+    } catch (e) { setImgMsg(e instanceof Error ? e.message : "Gagal mengambil gambar."); }
+    setFetching(false);
+  }
 
   const total = main + extras.reduce((s, x) => s + x.amount, 0);
   const need = Math.max(0, total - initialBal);
@@ -54,13 +70,14 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
     else if (target <= start) e.target = "Tanggal target harus setelah tanggal mulai.";
     if (initialBal > total) e.init = "Saldo awal tidak boleh melebihi total target.";
     if (productUrl.trim() && !normalizeUrl(productUrl)) e.url = "Link produk tidak valid. Contoh: tokopedia.com/produk-kamu";
+    if (imageUrl.trim() && !normalizeImageUrl(imageUrl)) e.img = "Alamat gambar tidak valid.";
     setErrors(e);
     if (Object.keys(e).length) return;
     onSave({
       id: goal?.id ?? uid(), title: title.trim(), category, mainAmount: main, extras: extras.map((x) => ({ ...x, label: x.label.trim() })),
       startDate: start, targetDate: target, initialBalance: initialBal, frequency: freq,
       deposits: goal?.deposits ?? [], createdAt: goal?.createdAt ?? new Date().toISOString(), purchasedAt: goal?.purchasedAt,
-      productUrl: normalizeUrl(productUrl) ?? undefined,
+      productUrl: normalizeUrl(productUrl) ?? undefined, imageUrl: normalizeImageUrl(imageUrl) ?? undefined,
     });
   }
 
@@ -82,9 +99,29 @@ export default function GoalForm({ goal, preset, onSave, onClose }: Props) {
           <NumInput value={main} onChange={setMain} />
         </Field>
 
-        <Field label="Link produk (opsional)" error={errors.url}>
-          <input className="input" inputMode="url" autoCapitalize="none" value={productUrl} onChange={(e) => setProductUrl(e.target.value)} placeholder="mis. tokopedia.com/nama-produk" />
-        </Field>
+        <div className="space-y-3">
+          <Field label="Link produk (opsional)" error={errors.url}>
+            <input className="input" inputMode="url" autoCapitalize="none" value={productUrl} onChange={(e) => setProductUrl(e.target.value)}
+              onBlur={() => { if (!imageUrl && normalizeUrl(productUrl)) void fetchImage(); }} placeholder="mis. tokopedia.com/nama-produk" />
+          </Field>
+          {(productUrl.trim() || imageUrl) && (
+            <div className="flex flex-wrap items-start gap-3">
+              {imageUrl && normalizeImageUrl(imageUrl) && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={normalizeImageUrl(imageUrl) as string} alt="Pratinjau gambar produk" referrerPolicy="no-referrer" className="h-20 w-20 rounded-xl border-2 border-line bg-white object-cover" />
+              )}
+              <div className="min-w-0 flex-1 space-y-2">
+                <button type="button" className="btn" onClick={() => void fetchImage()} disabled={fetching || !productUrl.trim()}>{fetching ? "Mengambil…" : "🔍 Ambil gambar dari link"}</button>
+                {imgMsg && <p role="status" className="text-sm font-semibold">{imgMsg}</p>}
+              </div>
+            </div>
+          )}
+          {(productUrl.trim() || imageUrl) && (
+            <Field label="Alamat gambar produk (bisa diisi manual)" error={errors.img}>
+              <input className="input" inputMode="url" autoCapitalize="none" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} placeholder="https://…/gambar.jpg" />
+            </Field>
+          )}
+        </div>
 
         <div>
           <div className="mb-2 text-sm font-bold">Estimasi kebutuhan lain</div>
