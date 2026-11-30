@@ -1,5 +1,23 @@
-export type GoalType = 'personal' | 'group';
-export type InviteStatus = 'pending' | 'accepted' | 'declined';
+export type Category = "elektronik" | "liburan" | "kendaraan" | "hobi" | "rumah" | "darurat" | "pendidikan" | "fashion" | "lainnya";
+export type Frequency = "harian" | "mingguan" | "bulanan";
+export type GoalType = "personal" | "group";
+export type InviteStatus = "pending" | "accepted" | "declined";
+
+export interface CostItem {
+  id: string;
+  label: string;
+  amount: number;
+}
+
+export interface Deposit {
+  id: string;
+  date: string;
+  amount: number;
+  scheduleDate?: string;
+  contributorId?: string;
+  contributorName?: string;
+  recordedByName?: string;
+}
 
 export interface UserProfile {
   id: string;
@@ -12,7 +30,7 @@ export interface GoalMember {
   goal_id: string;
   user_id: string;
   invited_by?: string;
-  role: 'owner' | 'member';
+  role: "owner" | "member";
   status: InviteStatus;
   created_at: string;
   profile?: UserProfile;
@@ -20,14 +38,34 @@ export interface GoalMember {
   goal?: {
     id: string;
     title: string;
-    target_amount: number;
   };
 }
 
-export interface GroupDepositInput {
-  goalId: string;
-  amount: number;
-  note?: string;
-  contributorId: string; // Pemilik uang yang ditabung
-  recordedBy: string;    // User yang mencatat ke sistem
+export interface Goal {
+  id: string;
+  title: string;
+  category: Category;
+  mainAmount: number;
+  extras: CostItem[];
+  startDate: string;
+  targetDate: string;
+  initialBalance: number;
+  frequency: Frequency;
+  deposits: Deposit[];
+  createdAt: string;
+  purchasedAt?: string;
+  productUrl?: string;
+  imageUrl?: string;
+  isSample?: boolean;
+  // Field baru untuk Wishlist Grup
+  type?: GoalType;
+  ownerId?: string;
+  ownerName?: string;
+  members?: GoalMember[];
+}
+
+export interface AppData {
+  version: number;
+  goals: Goal[];
+  monthlyCapacity?: number;
 }
