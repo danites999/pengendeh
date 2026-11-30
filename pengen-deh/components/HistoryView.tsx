@@ -2,6 +2,7 @@
 import type { Goal } from "@/types";
 import { diffDays, fmtDate, totalTarget } from "@/lib/calculator";
 import { catOf } from "@/lib/categories";
+import GoalIcon from "./GoalIcon";
 import { Rp } from "./Privacy";
 
 export default function HistoryView({ goals, onUndo, onDelete }: { goals: Goal[]; onUndo: (id: string) => void; onDelete: (g: Goal) => void }) {
@@ -18,7 +19,7 @@ export default function HistoryView({ goals, onUndo, onDelete }: { goals: Goal[]
           return (
             <article key={g.id} className="card flex flex-col gap-3 p-4">
               <header className="flex items-start gap-3">
-                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border-2 border-line text-xl" style={{ background: c.color }} aria-hidden>{c.emoji}</span>
+                <GoalIcon imageUrl={g.imageUrl} category={g.category} />
                 <div className="min-w-0 flex-1">
                   <h3 className="font-display text-lg font-extrabold leading-tight">{g.title}</h3>
                   <p className="text-sm text-muted">{c.label} · dibeli {fmtDate(g.purchasedAt!)}</p>
