@@ -51,9 +51,10 @@ export default function ScheduleView({ goals, onToggle }: Props) {
         const date = addStep(g.startDate || today, g.frequency, i);
         if (date > g.targetDate) break;
         const done = g.deposits.some((d) => d.scheduleDate === date || d.date === date);
+        const missed = date < today && !done;
         rows.push({
           goal: g,
-          item: { date, amount, done },
+          item: { date, amount, done, missed },
         });
       }
     }
@@ -133,18 +134,17 @@ export default function ScheduleView({ goals, onToggle }: Props) {
       ) : (
         <div className="space-y-2">
           {scheduleRows.map(({ goal, item }) => {
-            const isPast = item.date < today && !item.done;
             return (
               <div
                 key={`${goal.id}-${item.date}`}
                 className={`card flex flex-wrap items-center justify-between gap-3 p-3.5 ${
-                  item.done ? "bg-mint/20 opacity-80" : isPast ? "border-pink bg-pink/10" : ""
+                  item.done ? "bg-mint/20 opacity-80" : item.missed ? "border-pink bg-pink/10" : ""
                 }`}
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-display text-sm font-extrabold">{fmtDate(item.date)}</span>
-                    {isPast && (
+                    {item.missed && (
                       <span className="rounded-full bg-pink px-2 py-0.5 text-[10px] font-extrabold text-white">
                         Terlewat
                       </span>
