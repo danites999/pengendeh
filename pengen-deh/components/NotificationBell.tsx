@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { groupRepository } from "@/lib/groupRepository";
 import { calcNeeds, fmtDate, isDone, remaining, todayISO, totalTarget } from "@/lib/calculator";
@@ -119,7 +119,8 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
     }
   }, []);
 
-  const loadAllNotifs = async () => {
+  const loadAllNotifs = useCallback(async () => {
+    if (!currentUserId) return;
     try {
       const [invData, nudgeData] = await Promise.all([
         groupRepository.getPendingInvitations(currentUserId),
@@ -128,12 +129,13 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
       setInvites(invData);
       setNudges(nudgeData);
     } catch {}
-  };
+  }, [currentUserId]);
 
   useEffect(() => {
     if (!currentUserId) return;
     void loadAllNotifs();
 
+    // 1. Realtime WebSocket listener
     const ch = supabase
       .channel(`notifs-${currentUserId}`)
       .on(
@@ -148,10 +150,29 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
       )
       .subscribe();
 
+    // 2. Auto-sync saat pengguna kembali membuka aplikasi dari homescreen / tab lain
+    const handleResume = () => {
+      if (document.visibilityState === "visible") {
+        void loadAllNotifs();
+      }
+    };
+    window.addEventListener("focus", handleResume);
+    document.addEventListener("visibilitychange", handleResume);
+
+    // 3. Fallback polling ringan setiap 10 detik jika WebSocket dijeda oleh OS HP
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadAllNotifs();
+      }
+    }, 10000);
+
     return () => {
       void supabase.removeChannel(ch);
+      window.removeEventListener("focus", handleResume);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.clearInterval(timer);
     };
-  }, [currentUserId]);
+  }, [currentUserId, loadAllNotifs]);
 
   const reminders = useMemo<SavingReminder[]>(() => {
     const today = todayISO();
@@ -200,9 +221,23 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
     return list;
   }, [goals, currentUserId, dismissedIds]);
 
-  // Kirim Push Notification HP otomatis untuk pengingat & colek teman yang baru masuk
+  // Kirim Push Notification HP otomatis untuk undangan, pengingat & colek teman yang baru masuk
   useEffect(() => {
     if (notifPerm !== "granted") return;
+
+    for (const inv of invites) {
+      const tag = `invite-${inv.id}`;
+      if (pushedTags.current.has(tag)) continue;
+      pushedTags.current.add(tag);
+
+      const senderName = inv.inviter?.username || inv.inviter?.full_name || "Teman";
+      const groupTitle = inv.goal?.title || "Wishlist Grup";
+      void showSystemPushNotification(
+        `🌟 ${groupTitle}`,
+        `@${senderName} mengundangmu gabung nabung bareng!`,
+        tag
+      );
+    }
 
     for (const rem of reminders) {
       const tag = `rem-${rem.id}`;
@@ -234,7 +269,7 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
         tag
       );
     }
-  }, [reminders, nudges, notifPerm]);
+  }, [invites, reminders, nudges, notifPerm]);
 
   async function enablePushNotif() {
     if (typeof window === "undefined" || !("Notification" in window)) return;
@@ -244,7 +279,7 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
       if (perm === "granted") {
         void showSystemPushNotification(
           "🔔 Notifikasi Pengen Deh Aktif!",
-          "Pengingat jadwal nabung H-1 dan colek teman akan muncul di layar HP-mu.",
+          "Undangan grup, pengingat jadwal nabung, dan colek teman akan muncul otomatis.",
           "welcome-notif"
         );
       }
@@ -315,7 +350,6 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
               </div>
             </div>
 
-            {/* Banner Izin Notifikasi Layar HP (PWA) */}
             {notifPerm === "default" && (
               <div className="flex items-center justify-between gap-2 border-b-2 border-line bg-mint/30 px-4 py-2.5 text-xs">
                 <span className="font-semibold">Aktifkan notifikasi di layar HP?</span>
@@ -334,7 +368,6 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
                 <p className="p-5 text-center text-sm text-muted">Belum ada notifikasi baru.</p>
               ) : (
                 <>
-                  {/* 1. Colek / Pengingat dari Pembuat Grup */}
                   {nudges.map((n) => {
                     const senderName = n.sender?.username || n.sender?.full_name || "Pembuat Grup";
                     const targetGoal = goals.find((g) => g.id === n.goal_id);
@@ -377,7 +410,6 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
                     );
                   })}
 
-                  {/* 2. Pengingat Jadwal Nabung dari Kalender */}
                   {reminders.map((rem) => (
                     <div key={rem.id} className="space-y-2.5 p-4">
                       <div className="flex items-start justify-between gap-2">
@@ -433,7 +465,6 @@ export default function NotificationBell({ currentUserId, goals, onAccepted, onQ
                     </div>
                   ))}
 
-                  {/* 3. Undangan Wishlist Grup */}
                   {invites.map((inv) => {
                     const groupTitle = inv.goal?.title || "Wishlist Grup";
                     const inviterName = inv.inviter?.username || inv.inviter?.full_name || "seseorang";
