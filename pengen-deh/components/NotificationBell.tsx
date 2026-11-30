@@ -74,17 +74,15 @@ export default function NotificationBell({ currentUserId, onAccepted }: Props) {
 
       {open && (
         <>
-          {/* Backdrop klik di luar untuk menutup popup di layar mobile */}
           <div
             className="fixed inset-0 z-40 bg-black/25 sm:bg-transparent"
             onClick={() => setOpen(false)}
             aria-hidden
           />
 
-          {/* Di mobile: fixed inset-x-4 agar pas di layar HP; di desktop: dropdown kanan */}
           <div className="card fixed inset-x-4 top-20 z-50 overflow-hidden bg-surface p-0 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96">
             <div className="flex items-center justify-between border-b-2 border-line bg-mango px-4 py-2.5 text-[#16132e]">
-              <span className="font-display text-sm font-extrabold">👥 Ajakan Wishlist Grup</span>
+              <span className="font-display text-sm font-extrabold">👥 Undangan Wishlist Grup</span>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold">{invites.length} baru</span>
                 <button
@@ -102,32 +100,40 @@ export default function NotificationBell({ currentUserId, onAccepted }: Props) {
               {invites.length === 0 ? (
                 <p className="p-5 text-center text-sm text-muted">Belum ada ajakan wishlist grup.</p>
               ) : (
-                invites.map((inv) => (
-                  <div key={inv.id} className="space-y-3 p-4">
-                    <p className="text-sm leading-snug">
-                      <b>@{inv.inviter?.username || inv.inviter?.full_name || "seseorang"}</b> mengajak kamu nabung bareng di wishlist grup{" "}
-                      <b className="underline">"{inv.goal?.title || "Wishlist Grup"}"</b>
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={busyId === inv.id}
-                        onClick={() => void respond(inv.id, "accepted")}
-                        className="btn btn-primary flex-1 !py-1.5 text-xs"
-                      >
-                        ✅ Terima
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === inv.id}
-                        onClick={() => void respond(inv.id, "declined")}
-                        className="btn flex-1 !py-1.5 text-xs"
-                      >
-                        ✕ Tolak
-                      </button>
+                invites.map((inv) => {
+                  const groupTitle = inv.goal?.title || "Wishlist Grup";
+                  const inviterName = inv.inviter?.username || inv.inviter?.full_name || "seseorang";
+                  return (
+                    <div key={inv.id} className="space-y-3 p-4">
+                      <div className="space-y-1">
+                        <div className="font-display text-base font-extrabold leading-snug text-ink">
+                          🌟 {groupTitle}
+                        </div>
+                        <p className="text-xs text-muted">
+                          Undangan nabung bareng dari <b className="text-ink">@{inviterName}</b>
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busyId === inv.id}
+                          onClick={() => void respond(inv.id, "accepted")}
+                          className="btn btn-primary flex-1 !py-1.5 text-xs"
+                        >
+                          ✅ Gabung
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === inv.id}
+                          onClick={() => void respond(inv.id, "declined")}
+                          className="btn flex-1 !py-1.5 text-xs"
+                        >
+                          ✕ Tolak
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
